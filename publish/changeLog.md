@@ -23,6 +23,7 @@
 - 自动更新启动时显式设置 GitHub feed 为 `Strangers1/lx-netease-music-desktop`，不再依赖旧的 `app-update.yml` 中指向原仓库 `souvenp/lx-netease-music-desktop` 的配置；修复启动日志中出现原仓库 `No published versions on GitHub` 的问题。
 - 软件包 `repository`、`bugs`、`homepage` 同步更新为本 fork 地址；安装包与部署目录生成的更新配置统一指向本仓库的 Release。
 - 使用本仓库的 Release 判断版本并进行自动更新，更新版本号格式采用 `LX-N-plus-日期-序号`（Release Tag），内部 SemVer 保证版本比较正确。
+- 修复自定义 SemVer 预发布版本号（`4.0.0-LX-N-plus.日期.序号`）与自定义 Release Tag 在 electron-updater 预发布通道匹配失败导致 `No published versions on GitHub` 的问题：显式关闭 `allowPrerelease`，改为读取本仓库 `releases/latest` 与 `latest.yml`，已在客户端启动日志中验证可正确读取到 `4.0.0-LX-N-plus.20261223.1`。
 
 ### 4. Releases 清理与重新构建发布
 - 删除此前 GitHub 上的全部历史 Releases，在本版本修复完成后重新构建并发布。

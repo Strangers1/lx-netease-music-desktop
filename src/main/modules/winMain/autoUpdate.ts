@@ -13,6 +13,9 @@ autoUpdater.setFeedURL({
   repo: 'lx-netease-music-desktop',
   releaseType: 'release',
 })
+// fork 版本号带有自定义 SemVer 预发布后缀（4.0.0-LX-N-plus.日期.序号），
+// 而 Release Tag 为 LX-N-plus-日期-序号；关闭预发布通道匹配，直接读取 releases/latest + latest.yml
+autoUpdater.allowPrerelease = false
 // autoUpdater.forceDevUpdateConfig = true
 // autoUpdater.autoDownload = false
 

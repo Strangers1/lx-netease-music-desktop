@@ -16,6 +16,7 @@ import { appSetting } from '@renderer/store/setting'
 import musicSdk from '@renderer/utils/musicSdk'
 import { toOldMusicInfo } from '@common/utils/tools'
 import { getQualityDisplayName } from '@renderer/utils/quality'
+import { isQualitySupportedByList } from '@common/utils/quality'
 
 // 下载弹层展示的可选档位（从高到低）；实际下载时若不支持会自动降级
 const DOWNLOAD_QUALITYS = ['master', 'atmos_plus', 'atmos', 'hires', 'flac', '320k', '128k']
@@ -116,11 +117,9 @@ export default {
     checkSource(quality) {
       // wy 带 cookie 时任何档位都可尝试（服务端会按账号权限返回实际可下载的档位）
       if (this.musicInfo?.source == 'wy' && appSetting['common.wy_cookie'].trim()) return true
-      const list = this.sourceQualityList
-      // 音源未声明支持列表时按全档位兜底，下载时会自动降级
-      if (!list.length) return true
-      const alias = quality == 'hires' ? 'flac24bit' : quality == 'flac24bit' ? 'hires' : null
-      return list.includes(quality) || (!!alias && list.includes(alias))
+      // 音源未声明支持列表时按全档位兜底，下载时会自动降级；
+      // 仅声明最高档位的聚合音源也会被视为支持其下所有档位
+      return isQualitySupportedByList(quality, this.sourceQualityList)
     },
   },
 }

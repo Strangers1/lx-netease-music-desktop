@@ -9,7 +9,7 @@ import { getPlayQuality, getPlayQualityBySource } from '@renderer/core/music/uti
 import { getCurrentTime, setCurrentTime, setPlay, setResource } from '@renderer/plugins/player'
 import musicSdk from '@renderer/utils/musicSdk'
 import { toOldMusicInfo } from '@common/utils/tools'
-import { hasQuality } from '@common/utils/quality'
+import { hasQuality, isQualitySupportedByList } from '@common/utils/quality'
 import { getQualityBadge, getQualityLabel } from '@renderer/utils/quality'
 
 // 音质档位从高到低（切换弹层按此顺序展示）
@@ -51,9 +51,7 @@ const isSwitchable = musicInfo => !!musicInfo && !('progress' in musicInfo) && m
 
 const isSupportedBySource = (source, quality) => {
   const list = qualityList.value?.[source]
-  if (!list?.length) return true
-  const alias = aliasOf(quality)
-  return list.includes(quality) || (!!alias && list.includes(alias))
+  return isQualitySupportedByList(quality, list)
 }
 
 export default () => {

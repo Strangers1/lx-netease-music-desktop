@@ -1,6 +1,6 @@
-import { DOWNLOAD_STATUS, QUALITYS } from '@common/constants'
+import { DOWNLOAD_STATUS } from '@common/constants'
 import { filterFileName } from '@common/utils/common'
-import { hasQuality } from '@common/utils/quality'
+import { hasQuality, getQualityRank, QUALITY_ORDER, resolveSupportedQuality } from '@common/utils/quality'
 import { buildLyrics } from './lrcTool'
 import fs from 'fs'
 import { clipFileNameLength, clipNameLength, formatMusicName } from '@common/utils/tools'
@@ -61,19 +61,11 @@ export const getExt = (type: string): LX.Download.FileExt => {
  */
 export const getMusicType = (musicInfo: LX.Music.MusicInfoOnline, type: LX.Quality, qualityList: LX.QualityList): LX.Quality => {
   const sourceList = qualityList[musicInfo.source]
-  // 音源未声明支持列表时按全档位兜底，仍然从请求档位向下逐级降级
-  const resolveSupported = (quality: LX.Quality): LX.Quality | null => {
-    if (!sourceList?.length) return quality
-    if (sourceList.includes(quality)) return quality
-    if (quality == 'hires' && sourceList.includes('flac24bit')) return 'flac24bit'
-    if (quality == 'flac24bit' && sourceList.includes('hires')) return 'hires'
-    return null
-  }
-  const normalizedType = type == 'flac24bit' ? 'hires' : type
-  const rangeType = QUALITYS.slice(Math.max(QUALITYS.indexOf(normalizedType), 0))
+  const rankIndex = getQualityRank(type)
+  const rangeType = rankIndex < 0 ? QUALITY_ORDER : QUALITY_ORDER.slice(rankIndex)
   for (const q of rangeType) {
     if (!hasQuality(musicInfo.meta._qualitys, q)) continue
-    const actual = resolveSupported(q)
+    const actual = resolveSupportedQuality(q, sourceList)
     if (actual) return actual
   }
   return '128k'

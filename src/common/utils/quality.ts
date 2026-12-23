@@ -5,6 +5,26 @@ export const QUALITY_ALIAS = {
   hires: 'flac24bit',
 } as const
 
+// 统一音质从高到低排序（hires 与 flac24bit 视为同一档位）
+export const QUALITY_ORDER: LX.Quality[] = [
+  'master',
+  'atmos_plus',
+  'atmos',
+  'hires',
+  'flac',
+  'wav',
+  'ape',
+  '320k',
+  '192k',
+  '128k',
+]
+
+const canonicalQuality = (quality: LX.Quality): LX.Quality => quality == 'flac24bit' ? 'hires' : quality
+
+export const getQualityRank = (quality: LX.Quality): number => {
+  return QUALITY_ORDER.indexOf(canonicalQuality(quality))
+}
+
 export const normalizeQualityName = (quality: LX.Quality): LX.Quality => {
   return (QUALITY_ALIAS as Record<string, LX.Quality | undefined>)[quality] ?? quality
 }
@@ -13,6 +33,33 @@ export const hasQuality = (qualitys: Partial<Record<LX.Quality, unknown>> | null
   if (!qualitys) return false
   const alias = (QUALITY_ALIAS as Record<string, LX.Quality | undefined>)[quality]
   return !!(qualitys[quality] || (alias && qualitys[alias]))
+}
+
+/**
+ * 判断音源声明的 qualitys 是否覆盖目标音质。
+ * 部分用户音源（例如自动聚合音源）只声明最高档位，运行时再逐级降级；
+ * 因此声明了不低于目标档位的音质时，也视为支持该目标档位。
+ */
+export const isQualitySupportedByList = (quality: LX.Quality, list?: LX.Quality[] | null): boolean => {
+  if (!Array.isArray(list) || !list.length) return true
+  const targetRank = getQualityRank(quality)
+  if (targetRank < 0) return false
+  return list.some(item => {
+    const rank = getQualityRank(item)
+    return rank >= 0 && rank <= targetRank
+  })
+}
+
+/**
+ * 返回音源可实际使用的音质名；完全不可用时返回 null。
+ */
+export const resolveSupportedQuality = (quality: LX.Quality, list?: LX.Quality[] | null): LX.Quality | null => {
+  if (!Array.isArray(list) || !list.length) return canonicalQuality(quality)
+  if (list.includes(quality)) return quality
+  const alias = quality == 'hires' ? 'flac24bit' : quality == 'flac24bit' ? 'hires' : null
+  if (alias && list.includes(alias)) return alias
+  if (isQualitySupportedByList(quality, list)) return canonicalQuality(quality)
+  return null
 }
 
 export const normalizeQualityList = (list: LX.Quality[] | null | undefined): LX.Quality[] => {

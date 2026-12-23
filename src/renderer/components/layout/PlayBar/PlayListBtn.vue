@@ -35,7 +35,7 @@
             @submit="confirmSaveList" @change="confirmSaveList" @keyup.esc="cancelSaveList"
           />
         </div>
-        <div ref="dom_scrollList" :class="$style.scrollBox">
+        <div ref="dom_scrollList" :class="$style.scrollBox" @scroll.passive="handleListScroll">
           <ul v-if="playList_.length" ref="dom_list" :class="$style.list">
             <li
               v-for="(item, index) in playList_" :key="item.id + index" :data-index="index"
@@ -88,6 +88,35 @@ import { playList } from '@renderer/core/player'
 import { showToast } from '@renderer/utils/showToast'
 import { useI18n } from '@renderer/plugins/i18n'
 import { dialog } from '@renderer/plugins/Dialog'
+import { getPicUrl as getOnlinePicUrl } from '@renderer/core/music/online'
+
+const playlistPicCache = new Map()
+const playlistPicFetching = new Map()
+const getPlaylistPicKey = musicInfo => `${musicInfo?.source || ''}_${musicInfo?.id || ''}`
+
+// 列表项封面按需拉取并缓存，避免整张歌单一次性请求所有封面
+const fetchPlaylistPic = (musicInfo, listId) => {
+  const key = getPlaylistPicKey(musicInfo)
+  if (playlistPicCache.has(key)) return Promise.resolve(playlistPicCache.get(key))
+  if (playlistPicFetching.has(key)) return playlistPicFetching.get(key)
+  const task = getOnlinePicUrl({
+    musicInfo,
+    isRefresh: false,
+    listId: listId ?? undefined,
+    allowToggleSource: false,
+  }).then(url => {
+    url = url || ''
+    if (url) playlistPicCache.set(key, url)
+    return url
+  }).catch(err => {
+    console.debug('fetch playlist pic failed:', err)
+    return ''
+  }).finally(() => {
+    playlistPicFetching.delete(key)
+  })
+  playlistPicFetching.set(key, task)
+  return task
+}
 
 export default {
   name: 'PlayListBtn',
@@ -113,50 +142,144 @@ export default {
     const playList_ = computed(() => list.value ?? [])
     const listLength = computed(() => (list.value ?? []).length)
 
+    const mapListItem = item => {
+      const music = item?.metadata?.musicInfo ?? item
+      const key = getPlaylistPicKey(music)
+      return {
+        id: item?.id ?? music?.id,
+        name: music?.name ?? '',
+        singer: music?.singer ?? '',
+        interval: music?.interval ?? '',
+        meta: music?.meta ?? {},
+        music,
+        pic: music?.meta?.picUrl || playlistPicCache.get(key) || '',
+      }
+    }
+
+    // 可视区封面懒加载队列（并发 4，避免请求过多触发接口限制）
+    const queuedPicKeys = new Set()
+    const pendingPicQueue = []
+    let activePicWorkers = 0
+    const maxPicWorkers = 4
+
+    const pumpPicQueue = () => {
+      while (activePicWorkers < maxPicWorkers && pendingPicQueue.length) {
+        const { item, key } = pendingPicQueue.shift()
+        if (!item.music || item.pic || item.music.source == 'local') {
+          queuedPicKeys.delete(key)
+          continue
+        }
+        activePicWorkers++
+        const listId = isEditable.value ? playInfo.playerListId : null
+        void fetchPlaylistPic(item.music, listId).then(url => {
+          if (url) {
+            item.pic = url
+          } else {
+            item.picFailed = true
+          }
+        }).finally(() => {
+          activePicWorkers--
+          queuedPicKeys.delete(key)
+          pumpPicQueue()
+        })
+      }
+    }
+
+    const queuePicLoad = item => {
+      if (!item?.music || item.pic || item.picFailed || item.music.source == 'local') return
+      const key = getPlaylistPicKey(item.music)
+      if (queuedPicKeys.has(key)) return
+      queuedPicKeys.add(key)
+      pendingPicQueue.push({ item, key })
+      pumpPicQueue()
+    }
+
+    const resetPicQueue = () => {
+      pendingPicQueue.length = 0
+      queuedPicKeys.clear()
+    }
+
+    const loadVisiblePics = () => {
+      if (!isShowPopup.value) return
+      const scrollEl = dom_scrollList.value
+      const ul = dom_list.value
+      if (!scrollEl || !ul) return
+      const rect = scrollEl.getBoundingClientRect()
+      const rows = ul.children
+      const items = list.value
+      const margin = 160
+      for (let index = 0; index < rows.length; index++) {
+        const rowRect = rows[index].getBoundingClientRect()
+        if (rowRect.bottom < rect.top - margin || rowRect.top > rect.bottom + margin) continue
+        const item = items[index]
+        if (!item) continue
+        queuePicLoad(item)
+      }
+    }
+
+    let picScrollRaf = null
+    const handleListScroll = () => {
+      if (picScrollRaf != null) return
+      picScrollRaf = requestAnimationFrame(() => {
+        picScrollRaf = null
+        loadVisiblePics()
+      })
+    }
+
     const refreshList = async() => {
       const listId = playInfo.playerListId
+      resetPicQueue()
       if (!listId) {
         list.value = []
         return
       }
       if (listId == LIST_IDS.DOWNLOAD) {
         // 下载列表不在普通歌单数据库中，直接读取下载任务列表
-        list.value = downloadList.map(task => {
-          const music = task.metadata.musicInfo
-          return {
-            id: task.id,
-            name: music.name,
-            singer: music.singer,
-            interval: music.interval,
-            meta: music.meta,
-          }
-        })
-        return
+        list.value = downloadList.map(task => mapListItem(task))
+      } else {
+        try {
+          list.value = (await getListMusics(listId)).map(item => mapListItem(item))
+        } catch (err) {
+          console.error('get play list failed:', err)
+          list.value = []
+        }
       }
-      try {
-        list.value = await getListMusics(listId)
-      } catch (err) {
-        console.error('get play list failed:', err)
-        list.value = []
+      if (isShowPopup.value) {
+        await nextTick()
+        loadVisiblePics()
       }
     }
 
     watch(() => playInfo.playerListId, () => { void refreshList() }, { immediate: true })
     watch(() => playMusicInfo.musicInfo?.id, () => { void refreshList() })
 
+    let leaveTimer = null
     const handleShowPopup = async(evt) => {
       evt.stopPropagation()
+      if (leaveTimer) {
+        clearTimeout(leaveTimer)
+        leaveTimer = null
+      }
+      if (isShowPopup.value) {
+        isShowPopup.value = false
+        return
+      }
       await refreshList()
       isShowPopup.value = true
+      await nextTick()
+      loadVisiblePics()
     }
 
-    let leaveTimer = null
     const handleMsEnter = () => {
-      if (leaveTimer) clearTimeout(leaveTimer)
+      if (leaveTimer) {
+        clearTimeout(leaveTimer)
+        leaveTimer = null
+      }
     }
     const handleMsLeave = () => {
       if (dragState.active) return
       leaveTimer = setTimeout(() => {
+        leaveTimer = null
         isShowPopup.value = false
       }, 300)
     }
@@ -218,7 +341,7 @@ export default {
       saveListName.value = ''
       if (!name) return
       if (userLists.some(l => l.name == name) && !(await dialog.confirm(t('list_duplicate_tip')))) return
-      await createUserList({ name, list: playList_.value.slice() })
+      await createUserList({ name, list: playList_.value.map(item => item.music ?? item) })
       showToast(t('player__play_list_save_done'))
     }
 
@@ -427,6 +550,16 @@ export default {
       window.removeEventListener('pointerup', handlePointerUp)
       window.removeEventListener('pointercancel', handlePointerUp)
       stopAutoScroll()
+      resetPicQueue()
+      if (leaveTimer) clearTimeout(leaveTimer)
+      if (picScrollRaf != null) {
+        window.cancelAnimationFrame(picScrollRaf)
+        picScrollRaf = null
+      }
+      if (scrollRaf != null) {
+        window.cancelAnimationFrame(scrollRaf)
+        scrollRaf = null
+      }
     })
 
     const handlePicError = event => {
@@ -434,8 +567,8 @@ export default {
       event.target.src = 'data:image/gif;base64,R0lGODlhAQABAIAAAP///wAAACH5BAEAAAAALAAAAAABAAEAAAICRAEAOw=='
     }
 
-    // 封面存在 meta.picUrl（见 toNewMusicInfo）；local 歌曲无封面
-    const itemPic = item => item?.meta?.picUrl || ''
+    // 封面优先取已加载的 pic，其次取列表元数据中的 picUrl
+    const itemPic = item => item?.pic || item?.meta?.picUrl || ''
 
     return {
       isShowPopup,
@@ -452,6 +585,7 @@ export default {
       handleShowPopup,
       handleMsEnter,
       handleMsLeave,
+      handleListScroll,
       handlePlay,
       handleRemove,
       handleClearList,

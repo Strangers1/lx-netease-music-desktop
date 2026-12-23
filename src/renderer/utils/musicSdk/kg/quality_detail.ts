@@ -16,7 +16,7 @@ const qualityMap: Record<string, LX.Quality> = {
 }
 
 const parseGoods = (goods: any[]) => {
-  const types: LX.Music.MusicQualityType[] = []
+  const types: LX.Music.MusicQualityTypeKg[] = []
   const _types: QualityMap = {}
   for (const item of goods || []) {
     const type = qualityMap[item?.quality]
@@ -26,12 +26,13 @@ const parseGoods = (goods: any[]) => {
     const info: { size: string | null, hash?: string } = { size: formatted }
     if (item.hash) info.hash = item.hash
     _types[type] = info
-    types.push({ type, size: formatted, ...(item.hash ? { hash: item.hash } : {}) } as LX.Music.MusicQualityType)
+    const qualityInfo: LX.Music.MusicQualityTypeKg = { type, size: formatted, hash: item.hash ?? '' }
+    types.push(qualityInfo)
   }
   return { types, _types }
 }
 
-export const getQualityDetail = async(songInfo: any) => {
+export const getQualityDetail = async(songInfo: any): Promise<{ types: LX.Music.MusicQualityTypeKg[], _types: QualityMap }> => {
   const requestObj = httpFetch(
     `https://gateway.kugou.com/goodsmstore/v1/get_res_privilege?appid=1005&clientver=20049&clienttime=${Date.now()}&mid=NeZha`,
     {
@@ -51,21 +52,21 @@ export const getQualityDetail = async(songInfo: any) => {
   ) as any
 
   return requestObj.promise.then(({ statusCode, body }: any) => {
-    if (statusCode != 200 || body?.error_code != 0) return Promise.reject(new Error('获取音质信息失败'))
+    if (statusCode != 200 || body?.error_code != 0) throw new Error('获取音质信息失败')
     const songData = body.data?.[0]
     return parseGoods(songData?.relate_goods)
   })
 }
 
 interface BatchQualityResult {
-  types: LX.Music.MusicQualityType[]
+  types: LX.Music.MusicQualityTypeKg[]
   _types: QualityMap
 }
 
 // 批量版：一次请求补多首歌的档位，避免逐首请求导致搜索加载变慢
-export const getBatchQualityList = async(hashList: string[]) => {
+export const getBatchQualityList = async(hashList: string[]): Promise<Record<string, BatchQualityResult>> => {
   const hashes = (hashList || []).filter(Boolean)
-  if (!hashes.length) return {} as Record<string, BatchQualityResult>
+  if (!hashes.length) return {}
   const requestObj = httpFetch(
     `https://gateway.kugou.com/goodsmstore/v1/get_res_privilege?appid=1005&clientver=20049&clienttime=${Date.now()}&mid=NeZha`,
     {

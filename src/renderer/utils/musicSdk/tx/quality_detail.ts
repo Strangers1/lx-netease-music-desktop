@@ -19,11 +19,11 @@ const pushType = (types: LX.Music.MusicQualityType[], _types: QualityMap, type: 
   _types[type] = { size: formatted }
 }
 
-export const getQualityDetail = async(songInfo: any) => {
+export const getQualityDetail = async(songInfo: any): Promise<{ types: LX.Music.MusicQualityType[], _types: QualityMap }> => {
   let id = songInfo.songId
   if (!id) {
     const info: any = await getMusicInfo(songInfo.songmid).catch(() => null)
-    if (!info?.songId) return Promise.reject(new Error('获取音质信息失败'))
+    if (!info?.songId) throw new Error('获取音质信息失败')
     id = info.songId
   }
   const requestObj = httpFetch('https://u.y.qq.com/cgi-bin/musicu.fcg', {
@@ -42,14 +42,14 @@ export const getQualityDetail = async(songInfo: any) => {
   } as any) as any
 
   return requestObj.promise.then(({ statusCode, body }: any) => {
-    if (statusCode != 200 || body?.code != 0) return Promise.reject(new Error('获取音质信息失败'))
+    if (statusCode != 200 || body?.code != 0) throw new Error('获取音质信息失败')
     const file = body.req?.data?.tracks?.[0]?.file
-    if (!file) return Promise.reject(new Error('获取音质信息失败'))
+    if (!file) throw new Error('获取音质信息失败')
 
     const types: LX.Music.MusicQualityType[] = []
     const _types: QualityMap = {}
     for (const [field, type] of qualityMap) {
-      pushType(types, _types, type, (file as any)[field])
+      pushType(types, _types, type, file[field])
     }
     if (Array.isArray(file.size_new)) {
       // size_new[0]=master [1]=atmos [2]=atmos_plus

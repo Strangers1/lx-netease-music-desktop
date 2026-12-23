@@ -82,9 +82,10 @@ export default {
       ...[...playQualityList].map(quality => ({ value: quality, label: qualityLabel(quality) })),
     ]
     const handleUpdateSourceQuality = (source, quality) => {
-      const next = { ...(appSetting['player.playQualityBySource'] ?? {}) }
-      if (quality) next[source] = quality
-      else delete next[source]
+      const current = appSetting['player.playQualityBySource'] ?? {}
+      const next = quality
+        ? { ...current, [source]: quality }
+        : Object.fromEntries(Object.entries(current).filter(([key]) => key !== source))
       updateSetting({ 'player.playQualityBySource': next })
     }
 

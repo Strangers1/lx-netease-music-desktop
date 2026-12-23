@@ -15,13 +15,13 @@
           <span :class="$style.popupTitle">{{ $t('player__play_list') }}</span>
           <span :class="$style.popupCount">{{ $t('player__play_list_count', { num: listLength }) }}</span>
           <div :class="$style.popupActions">
-            <button type="button" :class="$style.actionBtn" :disabled="!listLength" @click.stop="handleSaveList">
+            <button type="button" :class="$style.actionBtn" :disabled="!listLength || !isEditable" @click.stop="handleSaveList">
               <svg version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1024 1024">
                 <use xlink:href="#icon-love" />
               </svg>
               <span>{{ $t('player__play_list_save') }}</span>
             </button>
-            <button type="button" :class="$style.actionBtn" :disabled="!listLength" @click.stop="handleClearList">
+            <button type="button" :class="$style.actionBtn" :disabled="!listLength || !isEditable" @click.stop="handleClearList">
               <svg version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" viewBox="0 0 1024 1024">
                 <use xlink:href="#icon-delete" />
               </svg>
@@ -41,7 +41,7 @@
               v-for="(item, index) in playList_" :key="item.id + index" :data-index="index"
               :class="[
                 $style.listItem,
-                { [$style.active]: index == playInfo.playerPlayIndex && isCurrentList },
+                { [$style.active]: index == playInfo.playerPlayIndex },
                 { [$style.dragging]: dragState.index === index },
                 { [$style.shifting]: dragState.offsetMap[index] != null && dragState.index !== index },
               ]"
@@ -50,7 +50,7 @@
               @dblclick="handlePlay(index)"
               @pointerdown="handlePointerDown($event, index)"
             >
-              <span :class="$style.dragHandle" @pointerdown.stop="handlePointerDown($event, index)">
+              <span v-if="isEditable" :class="$style.dragHandle" @pointerdown.stop="handlePointerDown($event, index)">
                 <svg version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" viewBox="0 0 24 24">
                   <path fill="currentColor" d="M8 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm8-14a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4z" />
                 </svg>
@@ -63,7 +63,7 @@
                 <span :class="$style.listSinger">{{ item.singer }}</span>
               </div>
               <span :class="$style.listTime">{{ item.interval || '--/--' }}</span>
-              <button type="button" :class="$style.listRemove" :aria-label="$t('player__play_list_remove')" @click.stop="handleRemove(item, index)">
+              <button v-if="isEditable" type="button" :class="$style.listRemove" :aria-label="$t('player__play_list_remove')" @click.stop="handleRemove(item, index)">
                 <svg version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" viewBox="0 0 24 24">
                   <path fill="currentColor" d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
                 </svg>
@@ -79,8 +79,10 @@
 
 <script>
 import { computed, nextTick, reactive, ref, watch, onBeforeUnmount } from '@common/utils/vueTools'
+import { LIST_IDS } from '@common/constants'
 import { getListMusics, removeListMusics, clearListMusics, createUserList, updateListMusicsPosition } from '@renderer/store/list/action'
 import { userLists } from '@renderer/store/list/state'
+import { downloadList } from '@renderer/store/download/state'
 import { playInfo, playMusicInfo } from '@renderer/store/player/state'
 import { playList } from '@renderer/core/player'
 import { showToast } from '@renderer/utils/showToast'
@@ -107,10 +109,7 @@ export default {
     const dom_scrollList = ref(null)
     const list = ref([])
 
-    const isCurrentList = computed(() => {
-      const musicInfo = playMusicInfo.musicInfo
-      return !!musicInfo && !!playInfo.playerListId
-    })
+    const isEditable = computed(() => !!playInfo.playerListId && playInfo.playerListId != LIST_IDS.DOWNLOAD)
     const playList_ = computed(() => list.value ?? [])
     const listLength = computed(() => (list.value ?? []).length)
 
@@ -120,7 +119,26 @@ export default {
         list.value = []
         return
       }
-      list.value = await getListMusics(listId)
+      if (listId == LIST_IDS.DOWNLOAD) {
+        // 下载列表不在普通歌单数据库中，直接读取下载任务列表
+        list.value = downloadList.map(task => {
+          const music = task.metadata.musicInfo
+          return {
+            id: task.id,
+            name: music.name,
+            singer: music.singer,
+            interval: music.interval,
+            meta: music.meta,
+          }
+        })
+        return
+      }
+      try {
+        list.value = await getListMusics(listId)
+      } catch (err) {
+        console.error('get play list failed:', err)
+        list.value = []
+      }
     }
 
     watch(() => playInfo.playerListId, () => { void refreshList() }, { immediate: true })
@@ -151,6 +169,7 @@ export default {
 
     // 移除按钮只对列表中存在的歌曲生效
     const handleRemove = async(item, index) => {
+      if (!isEditable.value) return
       const listId = playInfo.playerListId
       if (!listId) return
       await removeListMusics({ listId, ids: [item.id] })
@@ -161,6 +180,7 @@ export default {
 
     // 清空播放列表（不可逆操作，需二次确认）
     const handleClearList = async() => {
+      if (!isEditable.value) return
       const listId = playInfo.playerListId
       if (!listId || !listLength.value) return
       if (!(await dialog.confirm(t('player__play_list_clear_confirm')))) return
@@ -175,7 +195,7 @@ export default {
     const dom_save_input = ref(null)
 
     const handleSaveList = () => {
-      if (!listLength.value) return
+      if (!isEditable.value || !listLength.value) return
       if (isSavingList.value) {
         cancelSaveList()
         return
@@ -335,6 +355,7 @@ export default {
     }
 
     const handlePointerDown = (event, index) => {
+      if (!isEditable.value) return
       if (event.button != null && event.button !== 0) return
       if (listLength.value < 2) return
       if (event.target?.closest?.('button[aria-label]')) return
@@ -423,7 +444,7 @@ export default {
       dom_save_input,
       playList_,
       listLength,
-      isCurrentList,
+      isEditable,
       playInfo,
       dragState,
       isSavingList,

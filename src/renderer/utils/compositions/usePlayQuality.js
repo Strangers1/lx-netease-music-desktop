@@ -47,7 +47,7 @@ const getQualityDetailOf = (qualitys, quality) => {
   return qualitys[quality] ?? (alias ? qualitys[alias] : null) ?? null
 }
 
-const isSwitchable = musicInfo => !!musicInfo && musicInfo.source != 'local'
+const isSwitchable = musicInfo => !!musicInfo && !('progress' in musicInfo) && musicInfo.source != 'local'
 
 const isSupportedBySource = (source, quality) => {
   const list = qualityList.value?.[source]

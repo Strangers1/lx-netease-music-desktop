@@ -31,7 +31,7 @@ const fetchQualityDetail = async(songId: string | number): Promise<QualityDetail
   } as any) as any
 
   return requestObj.promise.then(({ statusCode, body }: any) => {
-    if (statusCode != 200 || body?.code != 200) return Promise.reject(new Error('获取音质信息失败'))
+    if (statusCode != 200 || body?.code != 200) throw new Error('获取音质信息失败')
 
     const data = body.data || {}
     const types: LX.Music.MusicQualityType[] = []
@@ -53,9 +53,9 @@ export const getQualityDetail = async(songInfo: any) => fetchQualityDetail(songI
 /**
  * 批量获取音质详情，返回 { [songId]: { types, _types } }
  */
-export const getBatchQualityList = async(songIds: Array<string | number>) => {
+export const getBatchQualityList = async(songIds: Array<string | number>): Promise<Record<string, QualityDetailResult>> => {
   const ids = (songIds || []).filter(id => id != null)
-  if (!ids.length) return {} as Record<string, QualityDetailResult>
+  if (!ids.length) return {}
 
   const results = await Promise.all(ids.map(async id => fetchQualityDetail(id).catch(() => null)))
   const map: Record<string, QualityDetailResult> = {}

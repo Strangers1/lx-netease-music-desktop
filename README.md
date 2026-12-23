@@ -49,6 +49,55 @@
 
 *LX-N 项目基于 LX Music 桌面版二次开发，增加网易云相关能力。*
 
+## 个人修改版说明与免责声明
+
+本仓库是 [souvenp/lx-netease-music-desktop](https://github.com/souvenp/lx-netease-music-desktop) 的个人兴趣 fork（当前地址：[Strangers1/lx-netease-music-desktop](https://github.com/Strangers1/lx-netease-music-desktop)），所有改动仅用于个人学习、技术研究与自用交流，并非官方版本，与原项目作者及任何音乐平台均无隶属或合作关系。
+
+- 本项目不内置音乐源、不托管音频内容，也不提供任何绕过付费、版权保护或平台限制的破解服务；播放与下载均依赖使用者自行配置的音源返回的在线链接。
+- 请勿将本项目用于商业用途、批量分发、公开传播或任何违反当地法律法规、平台服务条款的行为；使用前请自行确认所在地法律要求。
+- 因使用或无法使用本项目产生的版权、账号、数据、设备及法律风险均由使用者自行承担；如喜欢相关音乐，请支持正版。
+- 原项目自带的 Apache License 2.0 许可及下方「项目协议」继续适用；本说明不替代原协议，如存在冲突以原协议及适用法律为准。
+
+## 本 fork 的改动与增强
+
+以下内容为当前 fork 相对上游版本的主要改动，便于自行构建和排查问题：
+
+### 音质等级与音源适配
+
+- 扩展音质档位，支持 `master`（超清母带）、`atmos_plus`（沉浸环绕声）、`atmos`（高清臻音）、`hires / flac24bit`（高解析无损）以及原有 `flac / wav / ape / 320k / 192k / 128k` 等档位，并兼容新旧音质命名。
+- 新增网易云、酷狗、QQ 音质详情查询模块，用于补齐搜索、歌单和播放歌曲中的高音质档位信息。
+- 扩展自定义音源（用户 API）的 preload 适配：支持 `qs / git` 等扩展来源、高音质声明、对象形式链接返回以及 `ekey`、`spade_a`、`kid`、`format` 等字段透传。
+- 新增播放栏与播放详情页「音质切换」按钮，按钮直接显示当前音质徽标（如 Master、Atmos 2.0、Atmos、Hi-Res、SQ、HQ、128K）；菜单展示当前歌曲可用档位及文件大小，悬停时自动补全音质详情。
+- 切换音质时禁止静默切换到其他音源，切换过程保持播放进度与播放/暂停状态，并同步更新全局音质及各音源优先音质设置。
+- 设置页新增各音源优先播放音质设置；下载弹窗和批量下载弹窗支持列出全部可用音质档位与文件大小。
+
+### 搜索与歌单
+
+- 网易云搜索切换新接口并保留旧接口回退，搜索结果批量补全高音质档位。
+- QQ 搜索在移动端接口失败时自动回退到 PC 端 `DoSearchForQQMusicDesktop` 接口。
+- 歌曲匹配加入版本后缀过滤，减少伴奏、Live、Remix 等版本误匹配。
+- 酷狗歌曲补齐 `albumAudioId`（MixSongID）并沿新旧歌曲信息转换链路传递。
+- 修复酷狗 `chain`、`global_collection_id` 混合歌单链接解析；QQ 歌单补上推荐列表接口及原详情接口异常时的回退接口。
+
+### 播放与下载体验
+
+- 新增播放列表弹层：播放栏和播放详情页均可打开，支持查看队列、双击播放、单曲移除、清空播放列表（二次确认）、保存为歌单以及拖拽排序；下载列表播放时以只读方式展示队列。
+- 列表与播放栏统一音质标签和徽标显示，并补充简体中文、繁体中文、英文文案。
+- 修复已完成下载任务在本地文件被手动删除后无法重新下载的问题。
+- 修复歌词两位/三位毫秒时间解析；网易云歌词 JSON 时间轴补齐毫秒位数。
+
+### 稳定性与同步
+
+- 请求层对连接重置类错误自动重试一次；WebDAV 增加请求超时和 `423 Locked` 线性退避重试。
+- WebSocket 同步客户端开启 `followRedirects`，改善反向代理或重定向环境下的连接。
+- WebDAV 歌单同步与移动端保持一致：使用 `playlists.json`（兼容读取旧 `lists.json`），保留 `playStats`、`playHistory` 等字段；`user_apis.json` 结构与移动端一致；桌面端自身设置仍使用 `settings_desktop.json`，避免覆盖移动端的 `settings.json`。
+
+### 构建说明
+
+- 安装依赖：`npm install`
+- 生成资源与主/渲染进程构建：`npm run build`
+- 生成 Windows 免安装目录：`npm run pack:dir`（输出到 `build/win-unpacked`）
+
 软件变化请查看[更新日志](https://github.com/souvenp/lx-netease-music-desktop/blob/master/CHANGELOG.md)。
 
 软件下载请查看 [GitHub Releases](https://github.com/souvenp/lx-netease-music-desktop/releases)。

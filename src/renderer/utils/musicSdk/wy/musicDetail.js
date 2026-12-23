@@ -1,6 +1,7 @@
 import { httpFetch } from '../../request'
 import { weapi } from './utils/crypto'
 import { formatPlayTime, sizeFormate } from '../../index'
+import { patchWyQualityList } from './quality_detail'
 // https://github.com/Binaryify/NeteaseCloudMusicApi/blob/master/module/song_detail.js
 
 export default {
@@ -125,6 +126,8 @@ export default {
     const { body, statusCode } = await requestObj.promise
     if (statusCode != 200 || body.code !== 200) throw new Error('获取歌曲详情失败')
     // console.log(body)
-    return { source: 'wy', list: this.filterList(body) }
+    const list = this.filterList(body)
+    await patchWyQualityList(list)
+    return { source: 'wy', list }
   },
 }

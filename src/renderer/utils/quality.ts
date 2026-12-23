@@ -1,18 +1,18 @@
 import { hasQuality } from '@common/utils/quality'
 
-// 音质中文名（与设置页、下载弹层、播放栏保持一致）
+// 音质标准英文名（与搜索/歌单徽标、设置页、下载弹层、播放栏保持一致）
 export const QUALITY_LABELS: Partial<Record<LX.Quality, string>> = {
-  master: '超清母带',
-  atmos_plus: '沉浸环绕声',
-  atmos: '高清臻音',
-  hires: '高解析无损',
-  flac24bit: '高解析无损',
-  flac: '无损品质',
+  master: 'Master',
+  atmos_plus: 'Atmos 2.0',
+  atmos: 'Atmos',
+  hires: 'Hi-Res',
+  flac24bit: 'Hi-Res',
+  flac: 'SQ',
   wav: 'WAV',
   ape: 'APE',
-  '320k': '超高品质',
+  '320k': 'HQ',
   '192k': '192K',
-  '128k': '标准品质',
+  '128k': '128K',
 }
 
 // 音质徽标文案

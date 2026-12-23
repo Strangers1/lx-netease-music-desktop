@@ -13,8 +13,10 @@ import {
 } from '@main/modules/sync'
 import {
   manualDownloadLists,
+  manualDownloadSelected,
   manualDownloadSettingsAndApis,
   manualUploadLists,
+  manualUploadSelected,
   manualUploadSettingsAndApis,
   registerWebDAVSync,
   testConnection,
@@ -45,6 +47,8 @@ export default () => {
       case 'webdav_download_lists': return manualDownloadLists()
       case 'webdav_upload_settings_apis': return manualUploadSettingsAndApis()
       case 'webdav_download_settings_apis': return manualDownloadSettingsAndApis()
+      case 'webdav_upload_selected': return manualUploadSelected()
+      case 'webdav_download_selected': return manualDownloadSelected()
       case 'select_mode':
         if (selectModeListenr) {
           selectModeListenr(data.data.mode)

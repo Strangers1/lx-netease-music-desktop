@@ -1,6 +1,7 @@
 import { httpFetch } from '../../request'
 import { weapi } from './utils/crypto'
 import musicDetailApi from './musicDetail'
+import { patchWyQualityList } from './quality_detail'
 
 export default {
   async getAlbum(albumId, retryNum = 0) {
@@ -21,6 +22,7 @@ export default {
         songs: body.songs || [],
         privileges: (body.songs || []).map(song => song.privilege).filter(Boolean),
       })
+      await patchWyQualityList(list)
       return {
         source: 'wy',
         list,

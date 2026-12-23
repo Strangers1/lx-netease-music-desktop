@@ -1,5 +1,6 @@
 import { LIST_IDS } from '@common/constants'
 import { arrPush, arrPushByPosition, arrUnshift } from '@common/utils/common'
+import { mergeMusicMeta } from '@common/utils/quality'
 import {
   deleteUserLists,
   insertUserLists,
@@ -196,13 +197,27 @@ export const musicOverwrite = (listId: string, musicInfos: LX.Music.MusicInfo[])
 export const musicsAdd = (listId: string, musicInfos: LX.Music.MusicInfo[], addMusicLocationType: LX.AddMusicLocationType) => {
   let targetList = getListMusics(listId)
 
-  const set = new Set<string>()
-  for (const item of targetList) set.add(item.id)
-  musicInfos = musicInfos.filter(item => {
-    if (set.has(item.id)) return false
-    set.add(item.id)
-    return true
-  })
+  const targetMap = new Map<string, LX.Music.MusicInfo>()
+  for (const item of targetList) targetMap.set(item.id, item)
+
+  const newMusicInfos: LX.Music.MusicInfo[] = []
+  const updatedMusicInfos: LX.Music.MusicInfo[] = []
+  const addedIds = new Set<string>()
+  for (const item of musicInfos) {
+    if (addedIds.has(item.id)) continue
+    addedIds.add(item.id)
+    const existing = targetMap.get(item.id)
+    if (existing) {
+      if (mergeMusicMeta(existing, item)) updatedMusicInfos.push(existing)
+      continue
+    }
+    targetMap.set(item.id, item)
+    newMusicInfos.push(item)
+  }
+  if (updatedMusicInfos.length) {
+    updateMusicInfos(toDBMusicInfo(updatedMusicInfos, listId))
+  }
+  musicInfos = newMusicInfos
 
   switch (addMusicLocationType) {
     case 'top':

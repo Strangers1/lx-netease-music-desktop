@@ -44,9 +44,10 @@ dd
 dd
   h3#basic_play_quality_by_source {{ $t('setting__play_quality_by_source') }}
   div
-    .gap-left.quality-source-row(v-for="source in sourceList" :key="source")
-      span.quality-source-name {{ source }}
-      base-selection.gap-left(
+    div(v-for="source in sourceList" :key="source" :class="$style.qualitySourceRow")
+      span(:class="$style.qualitySourceName") {{ source }}
+      base-selection(
+        :class="$style.qualitySourceSelect"
         :model-value="appSetting['player.playQualityBySource'][source] ?? ''"
         :list="sourceQualityList" item-key="value" item-name="label"
         @change="handleUpdateSourceQuality(source, $event.value)")
@@ -183,16 +184,26 @@ export default {
 </script>
 
 <style lang="less" module>
-.quality-source-row {
-  display: flex;
+.qualitySourceRow {
+  display: grid;
+  grid-template-columns: 44px 260px;
   align-items: center;
+  column-gap: 10px;
+  margin-left: 20px;
   margin-bottom: 8px;
 }
 
-.quality-source-name {
+.qualitySourceName {
   display: inline-block;
-  width: 3.5em;
+  width: 44px;
+  text-align: left;
   text-transform: uppercase;
+  letter-spacing: .02em;
   opacity: .8;
+}
+
+.qualitySourceSelect {
+  --selection-width: 260px;
+  width: 260px;
 }
 </style>

@@ -801,7 +801,9 @@ export default {
         albumAudioId: item.album_audio_id,
         source: 'kg',
         interval: formatPlayTime(item.duration / 1000),
-        img: null,
+        img: (item.album_sizable_cover || item.album_info?.sizable_cover || item.imgurl)
+          ? (item.album_sizable_cover || item.album_info?.sizable_cover || item.imgurl).replace('{size}', '480')
+          : null,
         lrc: null,
         hash: item.hash,
         types,
@@ -925,7 +927,9 @@ export default {
         albumAudioId: item.audio_info.audio_group_id,
         source: 'kg',
         interval: formatPlayTime(parseInt(item.audio_info.timelength) / 1000),
-        img: null,
+        img: (item.album_sizable_cover || item.album_info?.sizable_cover || item.album_info?.album_sizable_cover || item.imgurl)
+          ? (item.album_sizable_cover || item.album_info?.sizable_cover || item.album_info?.album_sizable_cover || item.imgurl).replace('{size}', '480')
+          : null,
         lrc: null,
         hash: item.audio_info.hash,
         otherSource: null,

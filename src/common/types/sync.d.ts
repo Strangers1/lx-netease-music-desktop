@@ -44,6 +44,8 @@ declare namespace LX {
     | SyncAction<'webdav_download_lists'>
     | SyncAction<'webdav_upload_settings_apis'>
     | SyncAction<'webdav_download_settings_apis'>
+    | SyncAction<'webdav_upload_selected'>
+    | SyncAction<'webdav_download_selected'>
 
     type ServerDevices = ServerKeyInfo[]
 

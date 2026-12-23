@@ -163,7 +163,8 @@ export default {
         })
 
         let img = data.img3 || data.img2 || data.img1 || null
-        if (img && !/^https?:/.test(img)) img = 'http://d.musicapp.migu.cn' + img
+        if (img && !/^https?:/.test(img)) img = 'https://d.musicapp.migu.cn' + img
+        if (img && /^http:\/\//.test(img)) img = img.replace(/^http:/, 'https:')
 
         list.push({
           singer: formatSingerName(data.singerList),

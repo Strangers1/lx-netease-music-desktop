@@ -110,6 +110,95 @@ export const mergeQualityDetail = (musicInfo: LX.Music.MusicInfo, types: LX.Musi
   return changed
 }
 
+const MUSIC_META_FALLBACK_KEYS = [
+  'picUrl',
+  'albumName',
+  'albumId',
+  'strMediaMid',
+  'albumMid',
+  'hash',
+  'albumAudioId',
+  'copyrightId',
+  'mv',
+  'fee',
+  'originCoverType',
+  'id',
+  'songId',
+  'lrcUrl',
+  'mrcUrl',
+  'trcUrl',
+]
+
+/**
+ * 将新歌曲信息中更完整的封面/音质元数据合并到已有列表歌曲中。
+ * 用于重复添加歌曲时，避免旧条目一直保留不完整的音质列表或缺失封面。
+ */
+export const mergeMusicMeta = (target: LX.Music.MusicInfo, incoming: LX.Music.MusicInfo): boolean => {
+  if (!target?.meta || !incoming?.meta || target.source == 'local' || incoming.source == 'local') return false
+  const targetMeta = target.meta as any
+  const incomingMeta = incoming.meta as any
+  let changed = false
+
+  for (const key of MUSIC_META_FALLBACK_KEYS) {
+    const value = incomingMeta[key]
+    if (value == null || value === '' || typeof value == 'object') continue
+    if (targetMeta[key] == null || targetMeta[key] === '') {
+      targetMeta[key] = value
+      changed = true
+    }
+  }
+
+  const incomingQualitys = incomingMeta._qualitys
+  if (incomingQualitys && typeof incomingQualitys == 'object') {
+    if (!targetMeta._qualitys || typeof targetMeta._qualitys != 'object') {
+      targetMeta._qualitys = {}
+      changed = true
+    }
+    const targetQualitys = targetMeta._qualitys as Record<string, any>
+    for (const [type, detail] of Object.entries(incomingQualitys)) {
+      if (!detail) continue
+      if (!targetQualitys[type]) {
+        targetQualitys[type] = typeof detail == 'object' ? { ...detail } : detail
+        changed = true
+        continue
+      }
+      if (typeof detail == 'object' && typeof targetQualitys[type] == 'object') {
+        for (const [detailKey, detailValue] of Object.entries(detail as Record<string, any>)) {
+          if (detailValue != null && detailValue !== '' && (targetQualitys[type][detailKey] == null || targetQualitys[type][detailKey] === '')) {
+            targetQualitys[type][detailKey] = detailValue
+            changed = true
+          }
+        }
+      }
+    }
+  }
+
+  if (Array.isArray(incomingMeta.qualitys)) {
+    if (!Array.isArray(targetMeta.qualitys)) {
+      targetMeta.qualitys = []
+      changed = true
+    }
+    for (const detail of incomingMeta.qualitys) {
+      if (!detail?.type) continue
+      const targetDetail = targetMeta.qualitys.find((item: any) => item?.type == detail.type)
+      if (!targetDetail) {
+        targetMeta.qualitys.push({ ...detail })
+        changed = true
+        continue
+      }
+      for (const [detailKey, detailValue] of Object.entries(detail as Record<string, any>)) {
+        if (detailValue != null && detailValue !== '' && (targetDetail[detailKey] == null || targetDetail[detailKey] === '')) {
+          targetDetail[detailKey] = detailValue
+          changed = true
+        }
+      }
+    }
+  }
+
+  if (changed) ensureQualityAliases(target)
+  return changed
+}
+
 export const getQualityLabel = (quality: LX.Quality): string => {
   switch (quality) {
     case 'master':

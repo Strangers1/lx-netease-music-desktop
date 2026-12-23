@@ -9,6 +9,7 @@ import {
 import { overwriteListPosition, overwriteListUpdateInfo, removeListPosition, removeListUpdateInfo } from '@renderer/utils/data'
 import { LIST_IDS } from '@common/constants'
 import { arrPush, arrUnshift } from '@common/utils/common'
+import { mergeMusicMeta } from '@common/utils/quality'
 
 export const setUserLists = (lists: LX.List.UserListInfo[]) => {
   userLists.splice(0, userLists.length, ...lists)
@@ -225,25 +226,39 @@ export const listMusicAdd = (id: string, musicInfos: LX.Music.MusicInfo[], addMu
   const targetList = allMusicList.get(id)
   if (!targetList) return id == loveList.id ? [id] : []
 
-  const listSet = new Set<string>()
-  for (const item of targetList) listSet.add(item.id)
-  musicInfos = musicInfos.filter(item => {
-    if (listSet.has(item.id)) return false
+  const indexMap = new Map<string, number>()
+  targetList.forEach((item, index) => indexMap.set(item.id, index))
+  const addedIds = new Set<string>()
+  const newMusicInfos: LX.Music.MusicInfo[] = []
+  let hasUpdated = false
+
+  for (const item of musicInfos) {
+    if (addedIds.has(item.id)) continue
+    addedIds.add(item.id)
+    const existingIndex = indexMap.get(item.id)
+    if (existingIndex != null) {
+      const existing = targetList[existingIndex]
+      if (mergeMusicMeta(existing, item)) {
+        targetList.splice(existingIndex, 1, existing)
+        hasUpdated = true
+      }
+      continue
+    }
     markRaw(item)
-    listSet.add(item.id)
-    return true
-  })
+    newMusicInfos.push(item)
+  }
+
   switch (addMusicLocationType) {
     case 'top':
-      arrUnshift(targetList, musicInfos)
+      arrUnshift(targetList, newMusicInfos)
       break
     case 'bottom':
     default:
-      arrPush(targetList, musicInfos)
+      arrPush(targetList, newMusicInfos)
       break
   }
 
-  return [id]
+  return newMusicInfos.length || hasUpdated ? [id] : []
 }
 
 export const listMusicMove = (fromId: string, toId: string, musicInfos: LX.Music.MusicInfo[], addMusicLocationType: LX.AddMusicLocationType): string[] => {

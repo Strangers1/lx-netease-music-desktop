@@ -254,6 +254,11 @@ export const getAllThemes = () => {
   }
 }
 
+export const setAllThemes = (themesData: LX.Theme[]) => {
+  userThemes = themesData
+  getStore(STORE_NAMES.THEME).set('themes', userThemes)
+}
+
 export const saveTheme = (theme: LX.Theme) => {
   const targetTheme = userThemes.find(t => t.id === theme.id)
   if (targetTheme) Object.assign(targetTheme, theme)

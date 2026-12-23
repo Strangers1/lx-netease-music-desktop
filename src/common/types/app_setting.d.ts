@@ -699,12 +699,22 @@ declare global {
       'sync.client.host': string
 
       'sync.webdav.enable': boolean
+      'sync.webdav.autoSync': boolean
+      'sync.webdav.autoSyncFrequency': 'realtime' | 'startup' | 'daily' | 'weekly'
       'sync.webdav.syncLists': boolean
+      'sync.webdav.syncPlayStats': boolean
+      'sync.webdav.syncDownloadTasks': boolean
+      'sync.webdav.syncSettings': boolean
+      'sync.webdav.syncThemes': boolean
+      'sync.webdav.syncImages': boolean
+      'sync.webdav.syncCookies': boolean
       'sync.webdav.url': string
       'sync.webdav.username': string
       'sync.webdav.password': string
       'sync.webdav.path': string
       'sync.webdav.lastSyncTimeLists': number
+      'sync.webdav.lastAutoSyncDay': string
+      'sync.webdav.lastAutoSyncWeek': string
 
 
       /**

@@ -48,6 +48,8 @@ export default {
         hash: rawData.ResFileHash,
       }
     }
+    const img = rawData.Image || rawData.AlbumImage || rawData.img || rawData.album_sizable_cover || ''
+    const cover = typeof img == 'string' && img ? img.replace('{size}', '480') : null
     return {
       singer: decodeName(formatSingerName(rawData.Singers, 'name')),
       name: decodeName(rawData.SongName),
@@ -58,7 +60,7 @@ export default {
       source: 'kg',
       interval: formatPlayTime(rawData.Duration),
       _interval: rawData.Duration,
-      img: null,
+      img: cover,
       lrc: null,
       otherSource: null,
       hash: rawData.FileHash,

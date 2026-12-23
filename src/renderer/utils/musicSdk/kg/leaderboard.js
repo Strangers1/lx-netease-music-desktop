@@ -136,7 +136,9 @@ export default {
         albumAudioId: item.album_audio_id,
         source: 'kg',
         interval: formatPlayTime(item.duration),
-        img: null,
+        img: item.album_sizable_cover
+          ? item.album_sizable_cover.replace('{size}', '480')
+          : null,
         lrc: null,
         hash: item.hash,
         otherSource: null,

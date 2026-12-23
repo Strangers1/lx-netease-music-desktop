@@ -10,6 +10,7 @@ import musicDetailApi from './musicDetail'
 import { eapiRequest } from './utils/index'
 import { formatSingerName } from '../utils'
 import { appSetting } from '@renderer/store/setting'
+import { patchWyQualityList } from './quality_detail'
 
 export default {
   _requestObj_tags: null,
@@ -126,6 +127,7 @@ export default {
         }
       }
     }
+    await patchWyQualityList(list)
     // console.log(list)
     return {
       list,

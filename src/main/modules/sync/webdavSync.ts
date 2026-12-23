@@ -1,8 +1,12 @@
+import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
+import { join } from 'node:path'
+import JSZip from 'jszip'
 import { DOWNLOAD_STATUS, LIST_IDS } from '@common/constants'
 import { WIN_MAIN_RENDERER_EVENT_NAME } from '@common/ipcNames'
 import { dateFormat } from '@common/utils/common'
 import { getApiDataForSync, getApiList, overwriteApiDataForSync } from '@main/modules/userApi'
 import { removeSelectModeListener, sendCloseSelectMode, sendEvent, sendSelectMode } from '@main/modules/winMain'
+import { getAllThemes, setAllThemes } from '@main/utils'
 import log from './log'
 import * as webdav from './webdav'
 
@@ -40,6 +44,31 @@ interface SyncedDownloadTask {
 }
 
 type UserApisSyncData = Awaited<ReturnType<typeof getApiDataForSync>>
+interface WebDAVSelection {
+  lists: boolean
+  playStats: boolean
+  downloadTasks: boolean
+  settings: boolean
+  themes: boolean
+  images: boolean
+  cookies: boolean
+}
+
+const BACKUP_COOKIE_KEYS: string[] = [
+  'common.wy_cookie',
+  'common.wy_serpapi_key',
+  'common.tx_cookie',
+  'common.tx_cookie_source',
+  'common.kg_cookie',
+  'common.xiaomi_cookie',
+  'common.xiaomi_service_token',
+]
+const BACKUP_WEBDAV_KEYS: string[] = [
+  'sync.webdav.url',
+  'sync.webdav.username',
+  'sync.webdav.password',
+  'sync.webdav.path',
+]
 
 let listsChanged = false
 let downloadTasksChanged = false
@@ -66,8 +95,27 @@ const getRemotePath = (fileName: string) => {
 }
 
 const getRemoteListsFilePath = () => getRemotePath('playlists.json')
-const getRemoteSettingsFilePath = () => getRemotePath('settings_desktop.json')
+const getRemoteSettingsFilePath = () => getRemotePath('settings.json')
+const getRemoteLegacySettingsFilePath = () => getRemotePath('settings_desktop.json')
 const getRemoteUserApisFilePath = () => getRemotePath('user_apis.json')
+const getRemoteDownloadTasksFilePath = () => getRemotePath('download-tasks.json')
+const getRemoteCookiesFilePath = () => getRemotePath('cookies.json')
+const getRemoteThemesFilePath = () => getRemotePath('themes.zip')
+const getRemoteImagesFilePath = () => getRemotePath('images.zip')
+
+const getSelection = (): WebDAVSelection => ({
+  lists: !!global.lx.appSetting['sync.webdav.syncLists'],
+  playStats: !!global.lx.appSetting['sync.webdav.syncPlayStats'],
+  downloadTasks: !!global.lx.appSetting['sync.webdav.syncDownloadTasks'],
+  settings: !!global.lx.appSetting['sync.webdav.syncSettings'],
+  themes: !!global.lx.appSetting['sync.webdav.syncThemes'],
+  images: !!global.lx.appSetting['sync.webdav.syncImages'],
+  cookies: !!global.lx.appSetting['sync.webdav.syncCookies'],
+})
+
+const hasSelection = (selection: WebDAVSelection) => Object.values(selection).some(Boolean) || false
+const isAutoSyncEnabled = () => !!global.lx.appSetting['sync.webdav.autoSync'] && !!global.lx.appSetting['sync.webdav.url']
+const isRealtimeAutoSync = () => isAutoSyncEnabled() && global.lx.appSetting['sync.webdav.autoSyncFrequency'] === 'realtime'
 
 const normalizeRemoteListsData = (remoteData: Partial<ListsSyncFile>): ListsSyncFile => ({
   ...remoteData,
@@ -84,16 +132,30 @@ const normalizeRemoteListsData = (remoteData: Partial<ListsSyncFile>): ListsSync
 })
 
 const filterSensitiveSettingsForSync = (settings: Partial<LX.AppSetting>) => {
-  const {
-    'common.wy_cookie': _wyCookie,
-    'sync.webdav.password': _webdavPassword,
-    ...restSettings
-  } = settings
-  const {
-    'common.yt_cookie': _ytCookie,
-    ...nextSettings
-  } = restSettings as Record<string, unknown>
-  return nextSettings as Partial<LX.AppSetting>
+  const excludedKeys = new Set<string>([...BACKUP_COOKIE_KEYS, ...BACKUP_WEBDAV_KEYS, 'common.yt_cookie'])
+  const nextSettings: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(settings)) {
+    if (!excludedKeys.has(key)) nextSettings[key] = value
+  }
+  return nextSettings as unknown as Partial<LX.AppSetting>
+}
+
+const getLocalCookiesForSync = () => {
+  const cookies: Record<string, unknown> = {}
+  const settings = global.lx.appSetting as unknown as Record<string, unknown>
+  for (const key of BACKUP_COOKIE_KEYS) {
+    if (Object.prototype.hasOwnProperty.call(settings, key)) cookies[key] = settings[key]
+  }
+  return cookies
+}
+
+const parseJsonSafe = (content: string | null): any => {
+  if (!content) return null
+  try {
+    return JSON.parse(content)
+  } catch {
+    return null
+  }
 }
 
 const getLocalListData = async(): Promise<LX.List.ListDataFull> => {
@@ -390,19 +452,21 @@ const readRemoteLists = async(path = getRemoteListsFilePath()) => {
 
 const uploadLists = async(path: string, listsData: LX.List.ListDataFull, remoteExtraData?: Pick<ListsSyncFile, 'playHistory' | 'playStats' | 'downloadTasks'>) => {
   const timestamp = Date.now()
-  const localDownloadTasks = await getLocalDownloadTasksForSync()
-  const remoteDownloadTasks = downloadTasksChanged ? undefined : remoteExtraData?.downloadTasks
+  const selection = getSelection()
   const dataObject: ListsSyncFile = {
     version: '2',
     lastModified: timestamp,
     data: listsData,
-    downloadTasks: mergeDownloadTasks(localDownloadTasks, remoteDownloadTasks),
+  }
+  if (selection.downloadTasks) {
+    const localDownloadTasks = await getLocalDownloadTasksForSync()
+    const remoteDownloadTasks = downloadTasksChanged ? undefined : remoteExtraData?.downloadTasks
+    dataObject.downloadTasks = mergeDownloadTasks(localDownloadTasks, remoteDownloadTasks)
   }
   // 保留移动端写入的播放统计/历史，避免桌面端上传时丢失
   if (remoteExtraData?.playHistory) dataObject.playHistory = remoteExtraData.playHistory
   if (remoteExtraData?.playStats) dataObject.playStats = remoteExtraData.playStats
   await webdav.uploadFile(path, JSON.stringify(dataObject))
-  global.lx.event_app.update_config({ 'sync.webdav.lastSyncTimeLists': timestamp })
   return timestamp
 }
 
@@ -426,10 +490,204 @@ const uploadUserApis = async(path: string) => {
   return timestamp
 }
 
-const assertWebdavConfigured = () => {
-  if (!global.lx.appSetting['sync.webdav.enable'] || !global.lx.appSetting['sync.webdav.url']) {
-    throw new Error('请先启用并配置 WebDAV 同步')
+const uploadCookies = async() => {
+  const timestamp = Date.now()
+  await webdav.uploadFile(getRemoteCookiesFilePath(), JSON.stringify({
+    version: '3',
+    lastModified: timestamp,
+    data: {
+      cookies: getLocalCookiesForSync(),
+    },
+  }))
+  return timestamp
+}
+
+const readDirectoryFiles = async(dirPath: string, prefix: string) => {
+  let names: string[]
+  try {
+    names = await readdir(dirPath)
+  } catch {
+    return []
   }
+  const files: Array<{ name: string, data: Buffer }> = []
+  for (const name of names) {
+    const fullPath = join(dirPath, name)
+    const fileStat = await stat(fullPath).catch(() => null)
+    if (!fileStat?.isFile()) continue
+    files.push({ name: `${prefix}/${name}`, data: await readFile(fullPath) })
+  }
+  return files
+}
+
+const uploadThemesZip = async() => {
+  const timestamp = Date.now()
+  const zip = new JSZip()
+  zip.file('themes.json', JSON.stringify({
+    version: '3',
+    lastModified: timestamp,
+    data: {
+      themesData: getAllThemes().userThemes,
+    },
+  }))
+  const fontFiles = await readDirectoryFiles(join(global.lxDataPath, 'fonts'), 'fonts')
+  for (const file of fontFiles) zip.file(file.name, file.data)
+  const buffer = await zip.generateAsync({
+    type: 'nodebuffer',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 },
+  })
+  await webdav.uploadFile(getRemoteThemesFilePath(), buffer, 'application/zip')
+  return timestamp
+}
+
+const uploadImagesZip = async() => {
+  const timestamp = Date.now()
+  const zip = new JSZip()
+  zip.file('manifest.json', JSON.stringify({
+    version: '3',
+    lastModified: timestamp,
+    data: {},
+  }))
+  const imageFiles = [
+    ...await readDirectoryFiles(join(global.lxDataPath, 'theme_images'), 'theme_images'),
+    ...await readDirectoryFiles(join(global.lxDataPath, 'backgrounds'), 'backgrounds'),
+  ]
+  for (const file of imageFiles) zip.file(file.name, file.data)
+  const buffer = await zip.generateAsync({
+    type: 'nodebuffer',
+    compression: 'DEFLATE',
+    compressionOptions: { level: 6 },
+  })
+  await webdav.uploadFile(getRemoteImagesFilePath(), buffer, 'application/zip')
+  return timestamp
+}
+
+const isSafeZipPath = (entryPath: string) => {
+  const segments = entryPath.replace(/\\/g, '/').split('/').filter(Boolean)
+  return segments.length > 0 && !segments.some(segment => segment === '.' || segment === '..' || segment.includes(':'))
+}
+
+const extractZipDirectory = async(zip: JSZip, zipPrefix: string, localDir: string) => {
+  let count = 0
+  for (const file of Object.values(zip.files)) {
+    if (file.dir || !file.name.startsWith(zipPrefix)) continue
+    const relativePath = file.name.replace(/\\/g, '/').slice(zipPrefix.length).replace(/^\/+/, '')
+    if (!relativePath || !isSafeZipPath(relativePath)) continue
+    const targetPath = join(localDir, ...relativePath.split('/'))
+    await mkdir(join(targetPath, '..'), { recursive: true })
+    await writeFile(targetPath, await file.async('nodebuffer') as Buffer)
+    count++
+  }
+  return count
+}
+
+const applyRemoteThemesZip = async() => {
+  const content = await webdav.downloadFileBuffer(getRemoteThemesFilePath())
+  if (!content) {
+    log.info('[WebDAV Sync] Cloud themes.zip not found, skip themes restore')
+    return
+  }
+  const zip = await JSZip.loadAsync(content)
+  const metadata = zip.file('themes.json') as { async: (type: 'string') => Promise<string | Buffer> } | null
+  if (!metadata) throw new Error('themes.zip 缺少 themes.json')
+  const parsed = parseJsonSafe(await metadata.async('string') as string)
+  const themesData = parsed?.data?.themesData ?? parsed?.data
+  if (!Array.isArray(themesData)) throw new Error('themes.zip 中的主题数据格式无效')
+  const fontCount = await extractZipDirectory(zip, 'fonts/', join(global.lxDataPath, 'fonts'))
+  setAllThemes(themesData as LX.Theme[])
+  global.lx.event_app.theme_change()
+  log.info(`[WebDAV Sync] Restored ${themesData.length} themes and ${fontCount} font files`)
+}
+
+const applyRemoteImagesZip = async() => {
+  const content = await webdav.downloadFileBuffer(getRemoteImagesFilePath())
+  if (!content) {
+    log.info('[WebDAV Sync] Cloud images.zip not found, skip images restore')
+    return
+  }
+  const zip = await JSZip.loadAsync(content)
+  if (!zip.file('manifest.json')) throw new Error('images.zip 缺少 manifest.json')
+  const themeImageCount = await extractZipDirectory(zip, 'theme_images/', join(global.lxDataPath, 'theme_images'))
+  const backgroundCount = await extractZipDirectory(zip, 'backgrounds/', join(global.lxDataPath, 'backgrounds'))
+  log.info(`[WebDAV Sync] Restored ${themeImageCount + backgroundCount} theme image files`)
+}
+
+const uploadDownloadTasksFile = async() => {
+  const timestamp = Date.now()
+  const remoteContent = await webdav.downloadFile(getRemoteDownloadTasksFilePath())
+  const remoteData = parseJsonSafe(remoteContent)
+  const remoteTasks = Array.isArray(remoteData?.data?.downloadTasks)
+    ? remoteData.data.downloadTasks
+    : Array.isArray(remoteData?.downloadTasks)
+      ? remoteData.downloadTasks
+      : Array.isArray(remoteData?.data)
+        ? remoteData.data
+        : undefined
+  const localTasks = await getLocalDownloadTasksForSync()
+  const merged = mergeDownloadTasks(localTasks, remoteTasks)
+  await webdav.uploadFile(getRemoteDownloadTasksFilePath(), JSON.stringify({
+    version: '3',
+    lastModified: timestamp,
+    data: {
+      downloadTasks: merged,
+    },
+  }))
+  return timestamp
+}
+
+const readRemoteSettingsData = async(): Promise<Partial<LX.AppSetting> | null> => {
+  let remoteSettingsContent = await webdav.downloadFile(getRemoteSettingsFilePath())
+  if (remoteSettingsContent == null) {
+    // 兼容旧版桌面端写入的 settings_desktop.json
+    remoteSettingsContent = await webdav.downloadFile(getRemoteLegacySettingsFilePath())
+  }
+  if (!remoteSettingsContent) return null
+  const remoteSettingsData = parseJsonSafe(remoteSettingsContent)
+  if (!remoteSettingsData?.data || typeof remoteSettingsData.data != 'object') return null
+  return remoteSettingsData.data as Partial<LX.AppSetting>
+}
+
+const assertWebdavConfigured = () => {
+  if (!global.lx.appSetting['sync.webdav.url']) {
+    throw new Error('请先配置 WebDAV 服务器地址')
+  }
+}
+
+const applyRemoteSettings = async() => {
+  const remoteSettings = await readRemoteSettingsData()
+  if (remoteSettings) global.lx.event_app.update_config(filterSensitiveSettingsForSync(remoteSettings))
+}
+
+const applyRemoteUserApis = async() => {
+  const remoteUserApisContent = await webdav.downloadFile(getRemoteUserApisFilePath())
+  if (!remoteUserApisContent) return
+  const remoteApisData = parseJsonSafe(remoteUserApisContent) as { data?: UserApisSyncData } | null
+  if (remoteApisData?.data) overwriteApiDataForSync(remoteApisData.data)
+}
+
+const applyRemoteCookies = async() => {
+  const remoteCookiesContent = await webdav.downloadFile(getRemoteCookiesFilePath())
+  if (!remoteCookiesContent) return
+  const remoteCookiesData = parseJsonSafe(remoteCookiesContent)
+  const cookies = remoteCookiesData?.data?.cookies ?? remoteCookiesData?.data ?? null
+  if (!cookies || typeof cookies != 'object') return
+  const updates: Record<string, unknown> = {}
+  for (const key of BACKUP_COOKIE_KEYS) {
+    if (typeof cookies[key] == 'string') updates[key] = cookies[key]
+  }
+  if (Object.keys(updates).length) global.lx.event_app.update_config(updates as Partial<LX.AppSetting>)
+}
+
+const getRemoteDownloadTasks = async(fallbackData?: ListsSyncFile | null) => {
+  const downloadTasks = fallbackData?.downloadTasks
+  if (Array.isArray(downloadTasks)) return downloadTasks
+  const remoteContent = await webdav.downloadFile(getRemoteDownloadTasksFilePath())
+  if (!remoteContent) return undefined
+  const remoteData = parseJsonSafe(remoteContent)
+  if (Array.isArray(remoteData?.data?.downloadTasks)) return remoteData.data.downloadTasks
+  if (Array.isArray(remoteData?.downloadTasks)) return remoteData.downloadTasks
+  if (Array.isArray(remoteData?.data)) return remoteData.data
+  return undefined
 }
 
 export const manualUploadSettingsAndApis = async() => {
@@ -440,17 +698,8 @@ export const manualUploadSettingsAndApis = async() => {
 
 export const manualDownloadSettingsAndApis = async() => {
   assertWebdavConfigured()
-  const remoteSettingsContent = await webdav.downloadFile(getRemoteSettingsFilePath())
-  if (remoteSettingsContent) {
-    const remoteSettingsData = JSON.parse(remoteSettingsContent) as { data?: Partial<LX.AppSetting> }
-    if (remoteSettingsData.data) global.lx.event_app.update_config(filterSensitiveSettingsForSync(remoteSettingsData.data))
-  }
-
-  const remoteUserApisContent = await webdav.downloadFile(getRemoteUserApisFilePath())
-  if (remoteUserApisContent) {
-    const remoteApisData = JSON.parse(remoteUserApisContent) as { data?: UserApisSyncData }
-    if (remoteApisData.data) overwriteApiDataForSync(remoteApisData.data)
-  }
+  await applyRemoteSettings()
+  await applyRemoteUserApis()
   return {
     userApiList: getApiList(),
   }
@@ -476,9 +725,102 @@ export const manualDownloadLists = async() => {
   setDownloadTasksChanged(false)
 }
 
+const uploadSelectedBackup = async(): Promise<number | null> => {
+  if (isSyncing) return null
+  const selection = getSelection()
+  if (!hasSelection(selection)) return null
+  setSyncing(true)
+  try {
+    const timestamp = Date.now()
+    if (selection.lists) {
+      const remoteData = await readRemoteLists().catch(() => null)
+      await uploadLists(getRemoteListsFilePath(), await getLocalListData(), remoteData ?? undefined)
+    }
+    if (selection.settings) {
+      await uploadSettings(getRemoteSettingsFilePath())
+      await uploadUserApis(getRemoteUserApisFilePath())
+    }
+    if (selection.downloadTasks) await uploadDownloadTasksFile()
+    if (selection.cookies) await uploadCookies()
+    if (selection.themes) await uploadThemesZip()
+    if (selection.images) await uploadImagesZip()
+    if (selection.playStats) {
+      log.info('[WebDAV Sync] Desktop has no local play stats, keep cloud play-stats.json unchanged')
+    }
+    global.lx.event_app.update_config({ 'sync.webdav.lastSyncTimeLists': timestamp })
+    setListsChanged(false)
+    setDownloadTasksChanged(false)
+    return timestamp
+  } finally {
+    setSyncing(false)
+  }
+}
+
+export const manualUploadSelected = async() => {
+  assertWebdavConfigured()
+  if (!hasSelection(getSelection())) throw new Error('请至少选择一项同步内容')
+  if (isSyncing) throw new Error('正在同步中，请稍后...')
+  const timestamp = await uploadSelectedBackup()
+  if (timestamp == null) throw new Error('上传失败')
+  return { timestamp }
+}
+
+const downloadSelectedBackup = async(selection: WebDAVSelection) => {
+  let lastTimestamp = Date.now()
+  let remoteLists: ListsSyncFile | null = null
+
+  if (selection.lists) {
+    remoteLists = await readRemoteLists()
+    if (!remoteLists) throw new Error('云端未找到歌单文件')
+    await setLocalListData(remoteLists.data)
+    lastTimestamp = remoteLists.lastModified || lastTimestamp
+    setListsChanged(false)
+  }
+
+  if (selection.downloadTasks) {
+    const remoteTasks = await getRemoteDownloadTasks(remoteLists)
+    if (remoteTasks?.length) {
+      await applyRemoteDownloadTasks(remoteTasks)
+      setDownloadTasksChanged(false)
+    }
+  }
+
+  if (selection.settings) {
+    await applyRemoteSettings()
+    await applyRemoteUserApis()
+  }
+
+  if (selection.cookies) await applyRemoteCookies()
+  if (selection.themes) await applyRemoteThemesZip()
+  if (selection.images) await applyRemoteImagesZip()
+
+  if (selection.playStats) {
+    log.info('[WebDAV Sync] Desktop has no local play stats, skip downloading play-stats.json')
+  }
+
+  global.lx.event_app.update_config({ 'sync.webdav.lastSyncTimeLists': lastTimestamp })
+}
+
+export const manualDownloadSelected = async() => {
+  assertWebdavConfigured()
+  const selection = getSelection()
+  if (!hasSelection(selection)) throw new Error('请至少选择一项同步内容')
+  if (isSyncing) throw new Error('正在同步中，请稍后...')
+  setSyncing(true)
+  try {
+    await downloadSelectedBackup(selection)
+  } finally {
+    setSyncing(false)
+  }
+  return {
+    userApiList: getApiList(),
+  }
+}
+
 export const triggerWebDAVSync = async(isManual = false) => {
   if (isSyncing) return
-  if (!global.lx.appSetting['sync.webdav.enable'] || !global.lx.appSetting['sync.webdav.url']) return
+  if (!global.lx.appSetting['sync.webdav.url']) return
+  if (!isManual && !isAutoSyncEnabled()) return
   if (!isManual && !global.lx.appSetting['sync.webdav.syncLists']) return
 
   setSyncing(true)
@@ -543,24 +885,74 @@ export const triggerWebDAVSync = async(isManual = false) => {
 }
 
 const scheduleAutoSync = () => {
+  if (!isRealtimeAutoSync()) return
   if (syncTimer) clearTimeout(syncTimer)
   syncTimer = setTimeout(() => {
     syncTimer = null
-    void triggerWebDAVSync(false).catch(err => {
+    void uploadSelectedBackup().catch(err => {
       log.error('[WebDAV Sync] Auto sync failed:', err.stack ?? err.message)
     })
   }, 3000)
 }
 
 const markListsChanged = () => {
-  if (!global.lx.appSetting['sync.webdav.enable'] || !global.lx.appSetting['sync.webdav.syncLists']) return
+  if (!isRealtimeAutoSync() || !global.lx.appSetting['sync.webdav.syncLists']) return
   setListsChanged(true)
   scheduleAutoSync()
 }
 
 export const markDownloadTasksChanged = () => {
+  if (!global.lx.appSetting['sync.webdav.syncDownloadTasks']) return
   setDownloadTasksChanged(true)
-  markListsChanged()
+  if (isRealtimeAutoSync()) scheduleAutoSync()
+}
+
+const getAutoSyncDayKey = (date = new Date()) => {
+  const year = date.getFullYear()
+  const month = String(date.getMonth() + 1).padStart(2, '0')
+  const day = String(date.getDate()).padStart(2, '0')
+  return `${year}-${month}-${day}`
+}
+
+const getAutoSyncWeekKey = (date = new Date()) => {
+  const target = new Date(date.getFullYear(), date.getMonth(), date.getDate())
+  const dayNum = (target.getDay() + 6) % 7
+  target.setDate(target.getDate() - dayNum + 3)
+  const firstThursday = new Date(target.getFullYear(), 0, 4)
+  const firstDayNum = (firstThursday.getDay() + 6) % 7
+  firstThursday.setDate(firstThursday.getDate() - firstDayNum + 3)
+  const week = 1 + Math.round((target.getTime() - firstThursday.getTime()) / (7 * 24 * 3600 * 1000))
+  return `${target.getFullYear()}-W${String(week).padStart(2, '0')}`
+}
+
+/**
+ * 按 LX-X 移动端一致的更新频率执行启动时自动同步：
+ * - startup: 每次启动上传
+ * - daily: 每天首次启动上传
+ * - weekly: 每周首次启动上传
+ * - realtime: 由本地数据变更 3 秒防抖触发
+ */
+export const triggerScheduledWebDAVSync = async(): Promise<boolean> => {
+  if (!isAutoSyncEnabled()) return false
+  const frequency = global.lx.appSetting['sync.webdav.autoSyncFrequency'] || 'daily'
+  if (frequency === 'realtime') return false
+  if (!hasSelection(getSelection())) return false
+
+  const now = new Date()
+  const dayKey = getAutoSyncDayKey(now)
+  const weekKey = getAutoSyncWeekKey(now)
+  const shouldSync = frequency === 'startup' ||
+    (frequency === 'daily' && global.lx.appSetting['sync.webdav.lastAutoSyncDay'] !== dayKey) ||
+    (frequency === 'weekly' && global.lx.appSetting['sync.webdav.lastAutoSyncWeek'] !== weekKey)
+  if (!shouldSync) return false
+
+  const timestamp = await uploadSelectedBackup()
+  if (timestamp == null) return false
+  const updates: Partial<LX.AppSetting> = {}
+  if (frequency === 'daily') updates['sync.webdav.lastAutoSyncDay'] = dayKey
+  if (frequency === 'weekly') updates['sync.webdav.lastAutoSyncWeek'] = weekKey
+  if (Object.keys(updates).length) global.lx.event_app.update_config(updates)
+  return true
 }
 
 const markListsChangedIfLocal = async(isRemote?: boolean) => {
@@ -610,11 +1002,20 @@ export const registerWebDAVSync = () => {
   ;(global.lx.event_app as any).on('webdav_download_tasks_changed', () => {
     markDownloadTasksChanged()
   })
+  global.lx.event_app.on('updated_config', (keys: Array<keyof LX.AppSetting>) => {
+    if (!isRealtimeAutoSync()) return
+    const selection = getSelection()
+    const changedKeys = (keys || []).filter(key => !String(key).startsWith('sync.webdav.'))
+    if (!changedKeys.length) return
+    const cookieChanged = changedKeys.some(key => BACKUP_COOKIE_KEYS.includes(String(key)))
+    const settingsChanged = changedKeys.some(key => !BACKUP_COOKIE_KEYS.includes(String(key)))
+    if ((selection.cookies && cookieChanged) || (selection.settings && settingsChanged)) scheduleAutoSync()
+  })
 
   global.lx.event_app.on('main_window_inited', () => {
     if (!global.lx.appSetting['sync.webdav.url']) return
-    void triggerWebDAVSync(false).catch(err => {
-      log.error('[WebDAV Sync] Initial sync failed:', err.stack ?? err.message)
+    void triggerScheduledWebDAVSync().catch(err => {
+      log.error('[WebDAV Sync] Scheduled sync failed:', err.stack ?? err.message)
     })
   })
 }

@@ -4,6 +4,14 @@ import { httpFetch } from '../../request'
 import { formatPlayTime, decodeName } from '../../index'
 // import { debug } from '../../utils/env'
 import { formatSinger } from './util'
+import picApi from './pic'
+
+const getCoverUrl = (info) => {
+  if (info.web_albumpic_short) {
+    return 'https://img1.kuwo.cn/star/albumcover/' + info.web_albumpic_short.replace('120/', '500/')
+  }
+  return null
+}
 
 export default {
   regExps: {
@@ -94,9 +102,7 @@ export default {
         interval: Number.isNaN(interval) ? 0 : formatPlayTime(interval),
         albumName: info.ALBUM ? decodeName(info.ALBUM) : '',
         lrc: null,
-        img: info.web_albumpic_short
-          ? 'https://img1.kuwo.cn/star/albumcover/' + info.web_albumpic_short.replace('120/', '500/')
-          : null,
+        img: getCoverUrl(info),
         otherSource: null,
         types,
         _types,
@@ -106,17 +112,28 @@ export default {
     // console.log(result)
     return result
   },
+  async patchMissingCovers(list) {
+    const targets = list.filter(item => !item.img && item.songmid)
+    if (!targets.length) return
+    await Promise.all(targets.map(async(item) => {
+      try {
+        const img = await picApi.getPic({ songmid: item.songmid })
+        if (img) item.img = img.replace(/^http:\/\//, 'https://')
+      } catch {}
+    }))
+  },
   search(str, page = 1, limit, retryNum = 0) {
     if (retryNum > 2) return Promise.reject(new Error('try max num'))
     if (limit == null) limit = this.limit
     // http://newlyric.kuwo.cn/newlyric.lrc?62355680
-    return this.musicSearch(str, page, limit).then(({ body: result }) => {
+    return this.musicSearch(str, page, limit).then(async({ body: result }) => {
       // console.log(result)
       if (!result || (result.TOTAL !== '0' && result.SHOW === '0')) return this.search(str, page, limit, ++retryNum)
       let list = this.handleResult(result.abslist)
 
       if (list == null) return this.search(str, page, limit, ++retryNum)
 
+      await this.patchMissingCovers(list)
       this.total = parseInt(result.TOTAL)
       this.page = page
       this.allPage = Math.ceil(this.total / limit)

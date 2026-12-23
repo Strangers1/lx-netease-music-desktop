@@ -52,16 +52,58 @@ export const getQualityDetail = async(songInfo: any) => fetchQualityDetail(songI
 
 /**
  * 批量获取音质详情，返回 { [songId]: { types, _types } }
+ * 限制并发，避免歌单一次加载大量歌曲时瞬间发出过多请求
  */
 export const getBatchQualityList = async(songIds: Array<string | number>): Promise<Record<string, QualityDetailResult>> => {
-  const ids = (songIds || []).filter(id => id != null)
+  const ids = Array.from(new Set((songIds || []).filter(id => id != null)))
   if (!ids.length) return {}
 
-  const results = await Promise.all(ids.map(async id => fetchQualityDetail(id).catch(() => null)))
   const map: Record<string, QualityDetailResult> = {}
-  ids.forEach((id, index) => {
-    const result = results[index]
-    if (result) map[String(id)] = result
-  })
+  for (let i = 0; i < ids.length; i += 20) {
+    const chunk = ids.slice(i, i + 20)
+    const results = await Promise.all(chunk.map(async id => fetchQualityDetail(id).catch(() => null)))
+    chunk.forEach((id, index) => {
+      const result = results[index]
+      if (result) map[String(id)] = result
+    })
+  }
   return map
+}
+
+const WY_QUALITY_RANK: LX.Quality[] = ['master', 'atmos_plus', 'atmos', 'hires', 'flac', '320k', '128k']
+
+/**
+ * 为歌单/专辑/榜单等列表项补齐网易云 master / atmos 等音质档位。
+ * 这些档位通常不会出现在 playlist/detail、album 等接口返回的 privilege.maxBrLevel 中，
+ * 只能通过 song/music/detail/get 获取。
+ */
+export const patchWyQualityList = async(list: any[], maxCount = 1000): Promise<any[]> => {
+  if (!Array.isArray(list) || !list.length) return list
+  const targets = list.filter(item => item?.songmid && !item?._types?.master && !item?._types?.atmos_plus).slice(0, maxCount)
+  if (!targets.length) return list
+
+  try {
+    const qualityMap = await getBatchQualityList(targets.map(item => item.songmid))
+    for (const item of targets) {
+      const detail = qualityMap[String(item.songmid)]
+      if (!detail?.types?.length) continue
+      const merged = { ...(item._types ?? {}), ...detail._types }
+      const types: LX.Music.MusicQualityType[] = []
+      for (const type of WY_QUALITY_RANK) {
+        const quality = merged[type]
+        if (!quality) continue
+        const qualityItem: LX.Music.MusicQualityType = {
+          type,
+          size: quality.size ?? null,
+          ...(quality.hash ? { hash: quality.hash } : {}),
+        }
+        types.push(qualityItem)
+      }
+      item._types = merged
+      item.types = types
+    }
+  } catch (err) {
+    console.warn('wy playlist patch quality failed', err)
+  }
+  return list
 }

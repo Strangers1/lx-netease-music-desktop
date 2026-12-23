@@ -24,7 +24,7 @@ const createUrl = (path: string) => {
 }
 
 const requestWebdavOnce = async(path: string, method: string, options: {
-  body?: string
+  body?: string | Buffer
   headers?: Record<string, string>
 } = {}) => {
   return request(createUrl(path), {
@@ -41,7 +41,7 @@ const requestWebdavOnce = async(path: string, method: string, options: {
 
 // 与移动端保持一致：服务器返回 423 Locked 时按线性退避重试
 const requestWebdav = async(path: string, method: string, options: {
-  body?: string
+  body?: string | Buffer
   headers?: Record<string, string>
 } = {}) => {
   for (let attempt = 0; ; attempt++) {
@@ -78,13 +78,13 @@ const ensureDirectoryExists = async(dirPath: string) => {
   }
 }
 
-export const uploadFile = async(path: string, content: string) => {
+export const uploadFile = async(path: string, content: string | Buffer, contentType = 'application/json; charset=utf-8') => {
   const dirPath = path.substring(0, path.lastIndexOf('/'))
   await ensureDirectoryExists(dirPath)
   const res = await requestWebdav(path, 'PUT', {
     body: content,
     headers: {
-      'content-type': 'application/json; charset=utf-8',
+      'content-type': contentType,
     },
   })
   assertStatus(res.statusCode, [200, 201, 204], '上传文件')
@@ -95,4 +95,11 @@ export const downloadFile = async(path: string): Promise<string | null> => {
   if ([404, 409].includes(res.statusCode)) return null
   assertStatus(res.statusCode, [200], '下载文件')
   return res.body.text()
+}
+
+export const downloadFileBuffer = async(path: string): Promise<Buffer | null> => {
+  const res = await requestWebdav(path, 'GET')
+  if ([404, 409].includes(res.statusCode)) return null
+  assertStatus(res.statusCode, [200], '下载文件')
+  return Buffer.from(await res.body.arrayBuffer())
 }

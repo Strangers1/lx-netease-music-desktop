@@ -19,6 +19,7 @@ import router from './router'
 
 import { getSetting, updateSetting } from './utils/ipc'
 import { langList } from '@root/lang'
+import { normalizeDesktopLocale } from '@common/utils/lang'
 import type { I18n } from '@root/lang/i18n'
 
 import { initSetting } from './store/setting'
@@ -40,6 +41,12 @@ router.afterEach((to) => {
 
 void getSetting().then(setting => {
   // window.lx.appSetting = setting
+  // 兼容移动端同步过来的下划线格式语言标识（如 zh_cn）
+  const normalizedLangId = normalizeDesktopLocale(setting['common.langId'])
+  if (normalizedLangId && normalizedLangId !== setting['common.langId']) {
+    setting['common.langId'] = normalizedLangId
+    void updateSetting({ 'common.langId': normalizedLangId })
+  }
   // Set language automatically
   if (!setting['common.langId'] || !window.i18n.availableLocales.includes(setting['common.langId'])) {
     let langId: I18n['locale'] | null = null

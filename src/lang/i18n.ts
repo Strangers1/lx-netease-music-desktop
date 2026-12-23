@@ -1,4 +1,5 @@
 import { type App, ref } from 'vue'
+import { normalizeDesktopLocale } from '../common/utils/lang'
 import { messages } from './index'
 import type { Messages, Message } from './index'
 
@@ -61,9 +62,10 @@ const createI18n = (): I18n => {
     messages,
     message: messages[locale.value],
     setLanguage(_locale: Langs) {
-      this.locale = _locale
-      this.message = messages[_locale]
-      locale.value = _locale
+      const nextLocale = (normalizeDesktopLocale(_locale) ?? this.fallbackLocale) as Langs
+      this.locale = nextLocale
+      this.message = messages[nextLocale]
+      locale.value = nextLocale
     },
     fillMessage(message: string, vals: TranslateValues): string {
       for (const [key, val] of Object.entries(vals)) {
@@ -72,7 +74,7 @@ const createI18n = (): I18n => {
       return message
     },
     getMessage(key: keyof Message, val?: TranslateValues): string {
-      let targetMessage = this.message[key] ?? this.messages[this.fallbackLocale][key] ?? key
+      let targetMessage = this.message?.[key] ?? this.messages[this.fallbackLocale]?.[key] ?? key
       return val ? this.fillMessage(targetMessage, val) : targetMessage
     },
     t(key: keyof Message, val?: TranslateValues): string {

@@ -1,5 +1,6 @@
 import { watch } from '@common/utils/vueTools'
 import { isFullscreen, proxy, sync, windowSizeList } from '@renderer/store'
+import { normalizeDesktopLocale } from '@common/utils/lang'
 import { appSetting } from '@renderer/store/setting'
 import { sendSyncAction, setWindowSize } from '@renderer/utils/ipc'
 import { setLanguage } from '@root/lang'
@@ -19,9 +20,10 @@ export default () => {
   })
 
   watch(() => appSetting['common.langId'], (id) => {
-    if (!id) return
-    setLanguage(id)
-    window.setLang(id)
+    const locale = normalizeDesktopLocale(id)
+    if (!locale) return
+    setLanguage(locale)
+    window.setLang(locale)
   })
 
   watch(() => appSetting['common.apiSource'], apiSource => {

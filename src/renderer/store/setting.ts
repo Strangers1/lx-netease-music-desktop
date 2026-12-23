@@ -1,5 +1,6 @@
 import { reactive, computed } from '@common/utils/vueTools'
 import defaultSetting from '@common/defaultSetting'
+import { normalizeDesktopLocale } from '@common/utils/lang'
 import { updateSetting as saveSetting } from '@renderer/utils/ipc'
 
 export const appSetting = window.lxData.appSetting = reactive<LX.AppSetting>({ ...defaultSetting })
@@ -15,6 +16,12 @@ export const initSetting = (newSetting: LX.AppSetting) => {
 
 export const mergeSetting = (newSetting: Partial<LX.AppSetting>) => {
   for (const [key, value] of Object.entries(newSetting)) {
+    if (key == 'common.langId') {
+      const locale = normalizeDesktopLocale(value)
+      if (!locale) continue
+      appSetting[key] = locale
+      continue
+    }
     // @ts-expect-error
     appSetting[key] = value
   }
@@ -22,8 +29,14 @@ export const mergeSetting = (newSetting: Partial<LX.AppSetting>) => {
 
 export const updateSetting = window.lxData.updateSetting = (setting: Partial<LX.AppSetting>) => {
   // console.warn(setting)
-  mergeSetting(setting)
-  void saveSetting(setting)
+  const normalizedSetting: Partial<LX.AppSetting> = { ...setting }
+  if (Object.prototype.hasOwnProperty.call(normalizedSetting, 'common.langId')) {
+    const locale = normalizeDesktopLocale(normalizedSetting['common.langId'])
+    if (locale) normalizedSetting['common.langId'] = locale
+    else delete normalizedSetting['common.langId']
+  }
+  mergeSetting(normalizedSetting)
+  void saveSetting(normalizedSetting)
 }
 
 /**

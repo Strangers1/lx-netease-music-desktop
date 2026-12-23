@@ -2,6 +2,7 @@ import { mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import JSZip from 'jszip'
 import { DOWNLOAD_STATUS, LIST_IDS } from '@common/constants'
+import { normalizeDesktopLocale, toCloudLocale } from '@common/utils/lang'
 import { WIN_MAIN_RENDERER_EVENT_NAME } from '@common/ipcNames'
 import { getApiDataForSync, getApiList, overwriteApiDataForSync } from '@main/modules/userApi'
 import { sendEvent } from '@main/modules/winMain'
@@ -192,9 +193,15 @@ const pickCommonSettings = (settings: Partial<LX.AppSetting> | null | undefined)
   if (!settings) return result
   const source = settings as Record<string, unknown>
   for (const key of COMMON_SYNC_SETTING_KEYS) {
-    if (Object.prototype.hasOwnProperty.call(source, key) && source[key] !== undefined) {
-      result[key] = source[key]
+    if (!Object.prototype.hasOwnProperty.call(source, key) || source[key] === undefined) continue
+    let value = source[key]
+    if (key == 'common.langId') {
+      // 云端统一使用移动端的语言标识格式（zh_cn），桌面端本地使用 zh-cn
+      const cloudLocale = toCloudLocale(value)
+      if (!cloudLocale) continue
+      value = cloudLocale
     }
+    result[key] = value
   }
   return result
 }
@@ -431,7 +438,14 @@ const applyCommonSettingsToLocal = (settings: Record<string, unknown>) => {
   const current = global.lx.appSetting as unknown as Record<string, unknown>
   for (const key of COMMON_SYNC_SETTING_KEYS) {
     if (!Object.prototype.hasOwnProperty.call(settings, key)) continue
-    if (!isSameValue(current[key], settings[key])) updates[key] = settings[key]
+    let value = settings[key]
+    if (key == 'common.langId') {
+      // 兼容云端/旧配置下划线格式，并避免无效语言标识写入本地触发空白页
+      const locale = normalizeDesktopLocale(value)
+      if (!locale) continue
+      value = locale
+    }
+    if (!isSameValue(current[key], value)) updates[key] = value
   }
   if (!Object.keys(updates).length) return false
   isApplyingRemoteSync = true

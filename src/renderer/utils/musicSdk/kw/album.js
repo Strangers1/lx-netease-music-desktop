@@ -1,6 +1,6 @@
 import { httpFetch } from '../../request'
 import { decodeName, formatPlayTime } from '../../index'
-import { formatSinger, objStr2JSON } from './util'
+import { formatSinger, fixImageUrl, objStr2JSON } from './util'
 
 // let requestObj_list
 export default {
@@ -70,13 +70,7 @@ export default {
       // types.reverse()
       const artistNames = formatSinger(decodeName(item.artist || '')).split(/[&、]/).map(name => name.trim()).filter(Boolean)
       const artistIds = String(item.allartistid || item.artistid || '').split(/[&,]/).map(id => id.trim()).filter(Boolean)
-      let img = item.img || item.pic || ''
-      if (!img && item.web_albumpic_short) {
-        img = 'https://img1.kuwo.cn/star/albumcover/' + String(item.web_albumpic_short).replace(/^120\//, '500/')
-      } else if (!img && item.pic120) {
-        img = String(item.pic120).replace(/\/star\/albumcover\/120\//, '/star/albumcover/500/')
-      }
-      img = String(img || '').replace(/^http:\/\//, 'https://')
+      const img = fixImageUrl(item.img || item.web_albumpic_short || item.pic120 || item.pic || '', 'album')
       return {
         singer: formatSinger(decodeName(item.artist)),
         artists: artistNames.map((name, index) => ({
@@ -122,7 +116,7 @@ export default {
         id: artistIds[index] || (artistNames.length === 1 ? artistIds[0] || '' : ''),
         name,
       }))
-      const img = String(body.img || body.hts_img || '').replace(/^http:\/\//, 'https://')
+      const img = fixImageUrl(body.pic || body.hts_img || body.img || '', 'album')
       return {
         list: this.filterListDetail(body.musiclist, body.name, body.albumid, artists),
         page,

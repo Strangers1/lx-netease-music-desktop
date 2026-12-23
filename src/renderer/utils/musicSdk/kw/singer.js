@@ -1,6 +1,6 @@
 import { httpFetch } from '../../request'
 import { decodeName, formatPlayTime } from '../../index'
-import { formatSinger, objStr2JSON } from './util'
+import { formatSinger, fixImageUrl, objStr2JSON } from './util'
 import musicSearch from './musicSearch'
 import { kwWebApi } from './webApi'
 
@@ -13,14 +13,6 @@ const parseBody = (body) => {
   }
 }
 
-const fixImageUrl = (url, type = 'album') => {
-  if (!url) return ''
-  if (/^https?:\/\//.test(url)) return url.replace(/^http:\/\//, 'https://')
-  if (url.startsWith('//')) return 'https:' + url
-  if (type === 'artist') return `https://img4.kuwo.cn/star/starheads/240/${url.replace(/^120\//, '')}`
-  return `https://img1.kuwo.cn/star/albumcover/${url.replace(/^120\//, '500/')}`
-}
-
 const buildArtists = (artistNames, artistIds = []) => {
   const names = String(artistNames || '').split(/[&、]/).map(name => decodeName(name).trim()).filter(Boolean)
   const ids = String(artistIds || '').split(/[&,]/).map(id => id.trim()).filter(Boolean)
@@ -31,10 +23,7 @@ const buildArtists = (artistNames, artistIds = []) => {
 }
 
 const normalizeArtistCover = (url) => {
-  if (!url) return ''
-  let result = String(url).replace(/^http:\/\//, 'https://')
-  if (result.startsWith('//')) result = 'https:' + result
-  return result.replace(/\/star\/albumcover\/120\//, '/star/albumcover/500/')
+  return fixImageUrl(url, 'album')
 }
 
 const buildTypesByLossless = (hasLossless) => {

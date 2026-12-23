@@ -37,6 +37,25 @@ export const objStr2JSON = str => {
 
 export const formatSinger = rawData => rawData.replace(/&/g, '、')
 
+export const fixImageUrl = (url, type = 'album') => {
+  if (!url) return ''
+  let value = String(url).trim()
+  if (!value) return ''
+  if (!/^https?:\/\//.test(value)) {
+    if (value.startsWith('//')) return 'https:' + value
+    const path = value.replace(/^(?:120|240|300|400)\//, '')
+    return type === 'artist'
+      ? `https://img4.kuwo.cn/star/starheads/240/${path}`
+      : `https://img1.kuwo.cn/star/albumcover/500/${path}`
+  }
+  value = value.replace(/^http:\/\//, 'https://')
+  value = value.replace(/\/\/(?:img\d+\.)?sycdn\.kuwo\.cn\//, '//img1.kuwo.cn/')
+  if (type === 'album') {
+    value = value.replace(/\/(?:albumcover|albumpic)\/(?:120|240|300|400)\//, '/albumcover/500/')
+  }
+  return value
+}
+
 export const matchToken = headers => {
   try {
     return headers['set-cookie'][0].match(/kw_token=(\w+)/)[1]

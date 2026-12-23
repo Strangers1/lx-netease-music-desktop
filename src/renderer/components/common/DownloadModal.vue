@@ -12,14 +12,17 @@
 <script>
 import { qualityList } from '@renderer/store'
 import { createDownloadTasks } from '@renderer/store/download/action'
+import { updateListMusics } from '@renderer/store/list/action'
+import { playInfo } from '@renderer/store/player/state'
 import { appSetting } from '@renderer/store/setting'
 import musicSdk from '@renderer/utils/musicSdk'
 import { toOldMusicInfo } from '@common/utils/tools'
 import { getQualityDisplayName } from '@renderer/utils/quality'
-import { isQualitySupportedByList } from '@common/utils/quality'
+import { isQualitySupportedByList, mergeQualityDetail } from '@common/utils/quality'
 
 // 下载弹层展示的可选档位（从高到低）；实际下载时若不支持会自动降级
 const DOWNLOAD_QUALITYS = ['master', 'atmos_plus', 'atmos', 'hires', 'flac', '320k', '128k']
+const detailFetchTasks = new Map()
 
 export default {
   props: {
@@ -53,12 +56,16 @@ export default {
   data() {
     return {
       detailSizes: {},
-      detailFetched: false,
+      detailFetchedKey: '',
+      detailFetchingKey: '',
     }
   },
   computed: {
     info() {
       return this.musicInfo || {}
+    },
+    musicKey() {
+      return this.musicInfo ? `${this.musicInfo.source}_${this.musicInfo.id}` : ''
     },
     sourceQualityList() {
       if (!this.musicInfo) return []
@@ -77,6 +84,11 @@ export default {
     },
   },
   watch: {
+    musicKey() {
+      this.detailSizes = {}
+      this.detailFetchedKey = ''
+      this.detailFetchingKey = ''
+    },
     show: {
       immediate: false,
       handler(show) {
@@ -86,25 +98,42 @@ export default {
   },
   methods: {
     async fetchQualityDetail() {
-      if (this.detailFetched) return
       const musicInfo = this.musicInfo
-      const getQualityDetail = musicSdk[musicInfo?.source]?.getQualityDetail
-      if (!musicInfo || !getQualityDetail) return
-      this.detailFetched = true
-      try {
-        const { types } = await getQualityDetail(toOldMusicInfo(musicInfo))
-        const sizes = {}
-        for (const item of types ?? []) {
-          if (item.size) sizes[item.type] = item.size
-        }
-        this.detailSizes = sizes
-      } catch (err) {
-        // 补查失败不影响下载，只是不显示体积
-        this.detailFetched = false
-        console.debug('get download quality detail failed:', err)
-      }
+      const key = this.musicKey
+      if (!musicInfo || !key) return
+      if (this.detailFetchedKey === key) return
+      if (this.detailFetchingKey === key) return detailFetchTasks.get(key)
+      const getQualityDetail = musicSdk[musicInfo.source]?.getQualityDetail
+      if (!getQualityDetail) return
+      this.detailSizes = {}
+      this.detailFetchingKey = key
+      const task = Promise.resolve()
+        .then(() => getQualityDetail(toOldMusicInfo(musicInfo)))
+        .then(({ types }) => {
+          const sizes = {}
+          for (const item of types ?? []) {
+            if (item.size) sizes[item.type] = item.size
+          }
+          if (this.musicKey === key) this.detailSizes = sizes
+          const changed = mergeQualityDetail(musicInfo, types)
+          if (changed) {
+            const listId = this.listId || (playInfo.playerListId && playInfo.playerListId != 'download' ? playInfo.playerListId : '')
+            if (listId) void updateListMusics([{ id: listId, musicInfo }])
+          }
+          if (this.musicKey === key) this.detailFetchedKey = key
+        })
+        .catch(err => {
+          console.debug('get download quality detail failed:', err)
+        })
+        .finally(() => {
+          detailFetchTasks.delete(key)
+          if (this.detailFetchingKey === key) this.detailFetchingKey = ''
+        })
+      detailFetchTasks.set(key, task)
+      return task
     },
-    handleClick(quality) {
+    async handleClick(quality) {
+      await this.fetchQualityDetail()
       void createDownloadTasks([this.musicInfo], quality, this.listId)
       this.handleClose()
     },

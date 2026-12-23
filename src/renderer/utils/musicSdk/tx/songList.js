@@ -1,6 +1,7 @@
 import { httpFetch } from '../../request'
 import { decodeName, formatPlayTime, sizeFormate, dateFormat, formatPlayCount } from '../../index'
 import { formatSingerName } from '../utils'
+import { getBatchMusicQualityInfo } from './quality_detail'
 
 export default {
   _requestObj_tags: null,
@@ -283,7 +284,7 @@ export default {
     const result = body.req_1.data
     const dirinfo = result.dirinfo
     return {
-      list: this.filterListDetail(result.songlist),
+      list: await this.filterListDetail(result.songlist),
       page: 1,
       limit: this.limit_song,
       total: result.total_song_num,
@@ -316,7 +317,7 @@ export default {
     if (body.subcode !== this.successCode || !body.cdlist) return this.getListDetail2(id)
     const cdlist = body.cdlist[0]
     return {
-      list: this.filterListDetail(cdlist.songlist),
+      list: await this.filterListDetail(cdlist.songlist),
       page: 1,
       limit: cdlist.songlist.length + 1,
       total: cdlist.songlist.length,
@@ -330,37 +331,58 @@ export default {
       },
     }
   },
-  filterListDetail(rawList) {
-    // console.log(rawList)
+  async filterListDetail(rawList) {
+    let qualityInfoMap = {}
+    try {
+      qualityInfoMap = await getBatchMusicQualityInfo(rawList)
+    } catch (err) {
+      console.warn('tx get batch quality info failed', err)
+    }
     return rawList.map(item => {
       let types = []
       let _types = {}
-      if (item.file.size_128mp3 !== 0) {
-        let size = sizeFormate(item.file.size_128mp3)
-        types.push({ type: '128k', size })
-        _types['128k'] = {
-          size,
+      const qualityInfo = qualityInfoMap[String(item.id)]
+      const file = item.file || {}
+      if (qualityInfo?.types?.length) {
+        types = qualityInfo.types
+        _types = qualityInfo._types
+      } else {
+        if (file.size_128mp3) {
+          let size = sizeFormate(file.size_128mp3)
+          types.push({ type: '128k', size })
+          _types['128k'] = { size }
         }
-      }
-      if (item.file.size_320mp3 !== 0) {
-        let size = sizeFormate(item.file.size_320mp3)
-        types.push({ type: '320k', size })
-        _types['320k'] = {
-          size,
+        if (file.size_320mp3) {
+          let size = sizeFormate(file.size_320mp3)
+          types.push({ type: '320k', size })
+          _types['320k'] = { size }
         }
-      }
-      if (item.file.size_flac !== 0) {
-        let size = sizeFormate(item.file.size_flac)
-        types.push({ type: 'flac', size })
-        _types.flac = {
-          size,
+        if (file.size_flac) {
+          let size = sizeFormate(file.size_flac)
+          types.push({ type: 'flac', size })
+          _types.flac = { size }
         }
-      }
-      if (item.file.size_hires !== 0) {
-        let size = sizeFormate(item.file.size_hires)
-        types.push({ type: 'flac24bit', size })
-        _types.flac24bit = {
-          size,
+        if (file.size_hires) {
+          let size = sizeFormate(file.size_hires)
+          types.push({ type: 'hires', size })
+          _types.hires = { size }
+        }
+        if (Array.isArray(file.size_new)) {
+          if (file.size_new[0]) {
+            let size = sizeFormate(file.size_new[0])
+            types.push({ type: 'master', size })
+            _types.master = { size }
+          }
+          if (file.size_new[1]) {
+            let size = sizeFormate(file.size_new[1])
+            types.push({ type: 'atmos', size })
+            _types.atmos = { size }
+          }
+          if (file.size_new[2]) {
+            let size = sizeFormate(file.size_new[2])
+            types.push({ type: 'atmos_plus', size })
+            _types.atmos_plus = { size }
+          }
         }
       }
       // types.reverse()
@@ -373,7 +395,7 @@ export default {
         interval: formatPlayTime(item.interval),
         songId: item.id,
         albumMid: item.album.mid,
-        strMediaMid: item.file.media_mid,
+        strMediaMid: file.media_mid,
         songmid: item.mid,
         img: (item.album.name === '' || item.album.name === '空')
           ? item.singer?.length ? `https://y.gtimg.cn/music/photo_new/T001R500x500M000${item.singer[0].mid}.jpg` : ''

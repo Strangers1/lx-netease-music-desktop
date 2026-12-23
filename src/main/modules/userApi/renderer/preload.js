@@ -28,7 +28,7 @@ const events = {
 const allSources = ['kw', 'kg', 'tx', 'wy', 'mg', 'qs', 'git', 'local']
 const supportQualitys = {
   kw: ['128k', '320k', 'flac', 'hires', 'atmos', 'atmos_plus', 'master', 'flac24bit'],
-  kg: ['128k', '320k', 'flac', 'hires', 'atmos', 'master', 'flac24bit'],
+  kg: ['128k', '320k', 'flac', 'hires', 'atmos', 'atmos_plus', 'master', 'flac24bit'],
   tx: ['128k', '320k', 'flac', 'hires', 'atmos', 'atmos_plus', 'master', 'flac24bit'],
   wy: ['128k', '320k', 'flac', 'hires', 'atmos', 'master', 'flac24bit'],
   mg: ['128k', '320k', 'flac', 'hires', 'flac24bit'],
@@ -46,6 +46,15 @@ const supportActions = {
   git: ['musicUrl'],
   xm: ['musicUrl'],
   local: ['musicUrl', 'lyric', 'pic'],
+}
+
+const normalizeQuality = (quality, source, fallback) => {
+  if (typeof quality !== 'string') return fallback
+  const list = supportQualitys[source] || []
+  let result = quality
+  if (result == 'flac24bit' && list.includes('hires')) result = 'hires'
+  else if (result == 'hires' && !list.includes('hires') && list.includes('flac24bit')) result = 'flac24bit'
+  return list.includes(result) ? result : fallback
 }
 
 const httpsRxp = /^https:/
@@ -93,11 +102,15 @@ const handleRequest = (context, { requestKey, data }) => {
             : null
           const musicUrl = nested || payload
           if (!musicUrl || typeof musicUrl.url != 'string' || musicUrl.url.length > 2048 || !/^https?:/.test(musicUrl.url)) throw new Error('failed')
-          const quality = typeof musicUrl.quality == 'string'
-            ? musicUrl.quality
-            : typeof musicUrl.type == 'string'
-              ? musicUrl.type
-              : null
+          const quality = normalizeQuality(
+            typeof musicUrl.quality == 'string'
+              ? musicUrl.quality
+              : typeof musicUrl.type == 'string'
+                ? musicUrl.type
+                : null,
+            data.source,
+            data.info.type,
+          )
           // mflac / mgg 等加密音频需要插件返回的 ekey 才能解密，原样透传给客户端
           const pickEkey = (...sources) => {
             for (const source of sources) {
@@ -125,13 +138,13 @@ const handleRequest = (context, { requestKey, data }) => {
             source: data.source,
             action: data.action,
             data: {
-              type: data.info.type,
+              type: quality,
               url: musicUrl.url,
               ...(ekey ? { ekey } : {}),
               ...(spadeA ? { spade_a: spadeA } : {}),
               ...(kid ? { kid } : {}),
               ...(formatSource ? { format: formatSource.format } : {}),
-              ...(quality ? { extra: { quality } } : {}),
+              ...(quality && quality != data.info.type ? { extra: { quality } } : {}),
             },
           }
           break

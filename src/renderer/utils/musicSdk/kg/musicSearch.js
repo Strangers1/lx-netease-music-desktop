@@ -1,41 +1,7 @@
 import { httpFetch } from '../../request'
 import { decodeName, formatPlayTime, sizeFormate } from '../../index'
 import { formatSingerName } from '../utils'
-import { getBatchQualityList } from './quality_detail'
-
-const MAX_QUALITY_PATCH = 30
-
-// 搜索接口只给到 flac24bit，master / atmos 需另查（失败不阻断搜索）
-const patchQualityList = async(list) => {
-  const hashList = []
-  const targets = []
-  for (const item of list) {
-    const hash = item._types?.flac24bit?.hash ?? item._types?.flac?.hash ?? item.hash
-    if (!hash) continue
-    hashList.push(hash)
-    targets.push(item)
-    if (hashList.length >= MAX_QUALITY_PATCH) break
-  }
-  if (!hashList.length) return
-  let qualityMap
-  try {
-    qualityMap = await getBatchQualityList(hashList)
-  } catch (err) {
-    console.warn('Get kg batch quality list failed', err)
-    return
-  }
-  for (const item of targets) {
-    const hash = item._types?.flac24bit?.hash ?? item._types?.flac?.hash ?? item.hash
-    const extra = qualityMap[hash]
-    if (!extra) continue
-    for (const type of extra.types) {
-      if (item._types[type.type]) continue
-      const detail = extra._types[type.type] || { size: type.size, hash: type.hash }
-      item._types[type.type] = detail
-      item.types.push({ ...type, ...(detail.hash ? { hash: detail.hash } : {}) })
-    }
-  }
-}
+import { patchKgQualityList } from './quality_detail'
 
 
 export default {
@@ -131,7 +97,7 @@ export default {
       this.total = result.data.total
       this.page = page
       this.allPage = Math.ceil(this.total / limit)
-      await patchQualityList(list)
+      await patchKgQualityList(list, 30)
 
       return Promise.resolve({
         list,

@@ -1,39 +1,6 @@
 import { decodeName, formatPlayTime, sizeFormate } from '../../index'
 import { createHttpFetch } from './util'
-import { getBatchQualityList } from './quality_detail'
-
-const MAX_QUALITY_PATCH = 30
-
-// 搜索 / 歌单接口只给到 flac24bit，master / atmos 需另查
-const patchQualityList = async(list) => {
-  const hashList = []
-  const targets = []
-  for (const item of list) {
-    const hash = item._types?.flac24bit?.hash ?? item._types?.flac?.hash ?? item.hash
-    if (!hash) continue
-    hashList.push(hash)
-    targets.push({ item, hash })
-    if (hashList.length >= MAX_QUALITY_PATCH) break
-  }
-  if (!hashList.length) return
-  let qualityMap
-  try {
-    qualityMap = await getBatchQualityList(hashList)
-  } catch (err) {
-    console.warn('Get kg batch quality list failed', err)
-    return
-  }
-  for (const { item, hash } of targets) {
-    const extra = qualityMap[hash]
-    if (!extra) continue
-    for (const type of extra.types) {
-      if (item._types[type.type]) continue
-      const detail = extra._types[type.type] || { size: type.size, hash: type.hash }
-      item._types[type.type] = detail
-      item.types.push({ ...type, ...(detail.hash ? { hash: detail.hash } : {}) })
-    }
-  }
-}
+import { patchKgQualityList } from './quality_detail'
 
 const createGetMusicInfosTask = (hashs) => {
   let data = {
@@ -136,7 +103,7 @@ export const filterMusicInfoList = (rawList) => {
 
 export const getMusicInfos = async(hashs) => {
   const list = filterMusicInfoList(await Promise.all(createGetMusicInfosTask(hashs)).then(data => data.flat()))
-  await patchQualityList(list)
+  await patchKgQualityList(list, 100)
   return list
 }
 

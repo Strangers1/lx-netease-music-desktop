@@ -19,6 +19,35 @@ const createGetMusicInfosTask = (ids) => {
   }).then(data => data.resource)))
 }
 
+const pushMgQualities = (rawList, types, _types) => {
+  rawList?.forEach(type => {
+    let quality = ''
+    switch (type.formatType) {
+      case 'PQ':
+        quality = '128k'
+        break
+      case 'HQ':
+        quality = '320k'
+        break
+      case 'SQ':
+        quality = 'flac'
+        break
+      case 'ZQ':
+      case 'ZQ24':
+        quality = 'hires'
+        break
+      default:
+        return
+    }
+    if (_types[quality]) return
+    const rawSize = Number(type.asize ?? type.isize ?? type.size ?? type.androidSize)
+    if (!rawSize) return
+    const size = sizeFormate(rawSize)
+    types.push({ type: quality, size })
+    _types[quality] = { size }
+  })
+}
+
 export const filterMusicInfoList = (rawList) => {
   // console.log(rawList)
   let ids = new Set()
@@ -28,39 +57,7 @@ export const filterMusicInfoList = (rawList) => {
     ids.add(item.songId)
     const types = []
     const _types = {}
-    item.newRateFormats?.forEach(type => {
-      let size
-      switch (type.formatType) {
-        case 'PQ':
-          size = sizeFormate(type.size ?? type.androidSize)
-          types.push({ type: '128k', size })
-          _types['128k'] = {
-            size,
-          }
-          break
-        case 'HQ':
-          size = sizeFormate(type.size ?? type.androidSize)
-          types.push({ type: '320k', size })
-          _types['320k'] = {
-            size,
-          }
-          break
-        case 'SQ':
-          size = sizeFormate(type.size ?? type.androidSize)
-          types.push({ type: 'flac', size })
-          _types.flac = {
-            size,
-          }
-          break
-        case 'ZQ':
-          size = sizeFormate(type.size ?? type.androidSize)
-          types.push({ type: 'flac24bit', size })
-          _types.flac24bit = {
-            size,
-          }
-          break
-      }
-    })
+    pushMgQualities(item.newRateFormats, types, _types)
 
     const intervalTest = /(\d\d:\d\d)$/.test(item.length)
 
@@ -96,39 +93,7 @@ export const filterMusicInfoListV5 = (rawList) => {
     ids.add(item.songId)
     const types = []
     const _types = {}
-    item.audioFormats?.forEach(type => {
-      let size
-      switch (type.formatType) {
-        case 'PQ':
-          size = sizeFormate(type.size ?? type.androidSize)
-          types.push({ type: '128k', size })
-          _types['128k'] = {
-            size,
-          }
-          break
-        case 'HQ':
-          size = sizeFormate(type.size ?? type.androidSize)
-          types.push({ type: '320k', size })
-          _types['320k'] = {
-            size,
-          }
-          break
-        case 'SQ':
-          size = sizeFormate(type.size ?? type.androidSize)
-          types.push({ type: 'flac', size })
-          _types.flac = {
-            size,
-          }
-          break
-        case 'ZQ':
-          size = sizeFormate(type.size ?? type.androidSize)
-          types.push({ type: 'flac24bit', size })
-          _types.flac24bit = {
-            size,
-          }
-          break
-      }
-    })
+    pushMgQualities(item.audioFormats, types, _types)
 
     list.push({
       singer: formatSingerName(item.singerList, 'name'),

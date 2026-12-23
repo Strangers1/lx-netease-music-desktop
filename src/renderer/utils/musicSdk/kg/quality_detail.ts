@@ -63,10 +63,7 @@ interface BatchQualityResult {
   _types: QualityMap
 }
 
-// 批量版：一次请求补多首歌的档位，避免逐首请求导致搜索加载变慢
-export const getBatchQualityList = async(hashList: string[]): Promise<Record<string, BatchQualityResult>> => {
-  const hashes = (hashList || []).filter(Boolean)
-  if (!hashes.length) return {}
+const fetchBatch = async(hashes: string[]): Promise<Record<string, BatchQualityResult>> => {
   const requestObj = httpFetch(
     `https://gateway.kugou.com/goodsmstore/v1/get_res_privilege?appid=1005&clientver=20049&clienttime=${Date.now()}&mid=NeZha`,
     {
@@ -96,4 +93,53 @@ export const getBatchQualityList = async(hashList: string[]): Promise<Record<str
     })
     return map
   }).catch(() => ({}))
+}
+
+// 批量版：一次请求补多首歌的档位，避免逐首请求导致搜索加载变慢
+export const getBatchQualityList = async(hashList: string[]): Promise<Record<string, BatchQualityResult>> => {
+  const hashes = Array.from(new Set((hashList || []).filter(Boolean)))
+  if (!hashes.length) return {}
+  const chunks: string[][] = []
+  for (let i = 0; i < hashes.length; i += 50) chunks.push(hashes.slice(i, i + 50))
+  const maps = await Promise.all(chunks.map(fetchBatch))
+  const result: Record<string, BatchQualityResult> = {}
+  for (const map of maps) Object.assign(result, map)
+  return result
+}
+
+/**
+ * 把音质详情合并进列表项（搜索、歌单、榜单、专辑共用）
+ */
+export const patchKgQualityList = async(list: any[], maxCount = 100): Promise<void> => {
+  if (!Array.isArray(list) || !list.length) return
+  const targets: Array<{ item: any, hash: string }> = []
+  const hashList: string[] = []
+  for (const item of list) {
+    if (!item) continue
+    if (!item._types) item._types = {}
+    if (!Array.isArray(item.types)) item.types = []
+    const hash = item._types?.hires?.hash ?? item._types?.flac24bit?.hash ?? item._types?.flac?.hash ?? item.hash
+    if (!hash) continue
+    hashList.push(hash)
+    targets.push({ item, hash })
+    if (hashList.length >= maxCount) break
+  }
+  if (!hashList.length) return
+  let qualityMap: Record<string, BatchQualityResult>
+  try {
+    qualityMap = await getBatchQualityList(hashList)
+  } catch (err) {
+    console.warn('Get kg batch quality list failed', err)
+    return
+  }
+  for (const { item, hash } of targets) {
+    const extra = qualityMap[hash]
+    if (!extra) continue
+    for (const type of extra.types) {
+      if (item._types[type.type]) continue
+      const detail = extra._types[type.type] ?? { size: type.size, hash: type.hash }
+      item._types[type.type] = detail
+      item.types.push({ ...type, ...(detail.hash ? { hash: detail.hash } : {}) })
+    }
+  }
 }

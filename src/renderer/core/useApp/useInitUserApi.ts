@@ -57,7 +57,7 @@ export default () => {
                       // eslint-disable-next-line @typescript-eslint/promise-function-async
                     }).then(res => {
                       // console.log(res)
-                      return { type, url: res.data.url }
+                      return { ...res.data, type: res.data?.type || type, url: res.data?.url }
                     }).catch(async err => {
                       console.log(err.message)
                       return Promise.reject(err)

@@ -81,6 +81,7 @@ import useMusicAdd from './useMusicAdd'
 import { downloadStatus } from '@renderer/store/download/state'
 import { appSetting } from '@renderer/store/setting'
 import { formatMusicName } from '@renderer/utils'
+import { getQualityDisplayName } from '@renderer/utils/quality'
 
 export default {
   name: 'Download',
@@ -208,7 +209,7 @@ export default {
       return formatMusicName(appSetting['download.fileName'], downloadInfo.metadata.musicInfo.name, downloadInfo.metadata.musicInfo.singer)
     }
     const getTypeName = (quality) => {
-      return quality == 'flac24bit' ? 'FLAC Hires' : quality?.toUpperCase()
+      return quality == 'flac24bit' ? 'FLAC Hires' : quality ? getQualityDisplayName(quality) : ''
     }
     const getStatusText = (downloadInfo) => {
       return downloadInfo.isRemoteSynced ? window.i18n.t('download___status_remote_synced') : downloadInfo.statusText

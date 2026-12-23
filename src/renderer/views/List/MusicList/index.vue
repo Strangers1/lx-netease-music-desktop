@@ -45,9 +45,7 @@
             <span class="select name" :class="$style.titleText" :aria-label="item.alias ? `${item.name} (${item.alias})` : item.name">
               {{ item.name }}<span v-if="item.alias" :class="$style.alias">({{ item.alias }})</span>
             </span>
-            <span v-if="item.source != 'local' && item.meta._qualitys.flac24bit" class="no-select badge badge-quality-hires">{{ $t('tag__lossless_24bit') }}</span>
-            <span v-else-if="item.source != 'local' && (item.meta._qualitys.ape || item.meta._qualitys.flac || item.meta._qualitys.wav)" class="no-select badge badge-quality-sq">{{ $t('tag__lossless') }}</span>
-            <span v-else-if="item.source != 'local' && item.meta._qualitys['320k']" class="no-select badge badge-quality-hq">{{ $t('tag__high_quality') }}</span>
+            <span v-if="item.source != 'local' && getQualityTag(item).quality" class="no-select badge" :class="getQualityTag(item).className">{{ getQualityTag(item).label }}</span>
             <span v-if="item.source == 'wy' && (item.meta.fee === 1 || item.meta.fee === 4)" class="no-select badge badge-vip">VIP</span>
             <span v-if="item.source == 'wy' && item.meta.originCoverType === 2" class="no-select badge badge-cover">cover</span>
             <span v-if="isShowSource" class="no-select label-source">{{ item.source }}</span>
@@ -89,9 +87,7 @@
             <span class="select name" :class="$style.titleText" :aria-label="item.alias ? `${item.name} (${item.alias})` : item.name">
               {{ item.name }}<span v-if="item.alias" :class="$style.alias">({{ item.alias }})</span>
             </span>
-            <span v-if="item.source != 'local' && item.meta._qualitys.flac24bit" class="no-select badge badge-quality-hires">{{ $t('tag__lossless_24bit') }}</span>
-            <span v-else-if="item.source != 'local' && (item.meta._qualitys.ape || item.meta._qualitys.flac || item.meta._qualitys.wav)" class="no-select badge badge-quality-sq">{{ $t('tag__lossless') }}</span>
-            <span v-else-if="item.source != 'local' && item.meta._qualitys['320k']" class="no-select badge badge-quality-hq">{{ $t('tag__high_quality') }}</span>
+            <span v-if="item.source != 'local' && getQualityTag(item).quality" class="no-select badge" :class="getQualityTag(item).className">{{ getQualityTag(item).label }}</span>
             <span v-if="item.source == 'wy' && (item.meta.fee === 1 || item.meta.fee === 4)" class="no-select badge badge-vip">VIP</span>
             <span v-if="item.source == 'wy' && item.meta.originCoverType === 2" class="no-select badge badge-cover">cover</span>
             <span v-if="isShowSource" class="no-select label-source">{{ item.source }}</span>
@@ -145,6 +141,7 @@ import useSearch from './useSearch'
 import useListScroll from './useListScroll'
 import useMusicToggle from './useMusicToggle'
 import { useRouter } from '@common/utils/vueRouter'
+import { getQualityTag } from '@renderer/utils/quality'
 export default {
   name: 'MusicList',
   components: {
@@ -378,6 +375,7 @@ export default {
       scrollToTop,
       getWyArtists,
       openWyArtist,
+      getQualityTag,
 
       isShowSearchBar,
       searchList,

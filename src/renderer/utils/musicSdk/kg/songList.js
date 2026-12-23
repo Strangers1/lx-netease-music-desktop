@@ -2,6 +2,7 @@ import { httpFetch } from '../../request'
 import { decodeName, formatPlayTime, sizeFormate, dateFormat, formatPlayCount } from '../../index'
 import infSign from '@renderer/utils/musicSdk/kg/vendors/infSign.min'
 import { signatureParams } from './util'
+import { patchKgQualityList } from './quality_detail'
 
 const handleSignature = (id, page, limit) => new Promise((resolve, reject) => {
   infSign({ appid: 1058, type: 0, module: 'playlist', page, pagesize: limit, specialid: id }, null, {
@@ -316,13 +317,15 @@ export default {
     }).then(data => data.map(s => s[0])))
   },
   async getMusicInfos(list) {
-    return this.filterData2(
+    const result = this.filterData2(
       await Promise.all(
         this.createTask(
           this.deDuplication(list)
             .map(item => ({ hash: item.hash })),
         ))
         .then(([...datas]) => datas.flat()))
+    await patchKgQualityList(result, 100)
+    return result
   },
 
   async getUserListDetailByCode(id) {

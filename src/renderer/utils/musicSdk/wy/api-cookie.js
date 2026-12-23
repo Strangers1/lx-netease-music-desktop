@@ -21,8 +21,21 @@ const qualityPrefer = type => {
       prefer.level = 'lossless'
       prefer.encodeType = 'aac'
       break
+    case 'hires':
     case 'flac24bit':
       prefer.level = 'hires'
+      prefer.encodeType = 'flac'
+      break
+    case 'master':
+      prefer.level = 'jymaster'
+      prefer.encodeType = 'flac'
+      break
+    case 'atmos_plus':
+      prefer.level = 'sky'
+      prefer.encodeType = 'flac'
+      break
+    case 'atmos':
+      prefer.level = 'jyeffect'
       prefer.encodeType = 'flac'
       break
     default:
@@ -74,8 +87,18 @@ export const getMusicUrl = (songInfo, type, retryNum = 0) => {
       if (data?.fee === 1 || data?.fee === 4) throw new Error('VIP song cannot be played with current cookie')
       throw new Error('No Netease cookie url returned')
     }
+    const levelToType = {
+      standard: '128k',
+      higher: '128k',
+      exhigh: '320k',
+      lossless: 'flac',
+      hires: 'hires',
+      jyeffect: 'atmos',
+      sky: 'atmos_plus',
+      jymaster: 'master',
+    }
     return {
-      type,
+      type: levelToType[data.level] || type,
       url: data.url,
       level: data.level,
     }

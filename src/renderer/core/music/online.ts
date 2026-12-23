@@ -22,26 +22,26 @@ import {
 import musicSdk from '@renderer/utils/musicSdk'
 import { wyVipType } from '@renderer/store/user/state'
 
-const kwDetailFetched = new Set<string>()
-const kwDetailFetching = new Map<string, Promise<void>>()
+const qualityDetailFetched = new Set<string>()
+const qualityDetailFetching = new Map<string, Promise<void>>()
 
-const enrichKwQuality = async(musicInfo: LX.Music.MusicInfoOnline, preferredQuality: LX.Quality) => {
+const enrichMusicQuality = async(musicInfo: LX.Music.MusicInfoOnline, preferredQuality: LX.Quality) => {
   if (!musicInfo?.meta || !preferredQuality) return
-  // 只有用户期望高解析/臻品母带/全景声档位，且现有元数据没有该档位时才补全
+  // 现有元数据没有目标档位时，按需向平台补全详情（失败不影响播放）
   if (hasQuality(musicInfo.meta._qualitys, preferredQuality)) return
   const preferredRank = getQualityRank(preferredQuality)
-  if (preferredRank < 0 || preferredRank >= getQualityRank('flac')) return
+  if (preferredRank <= getQualityRank('128k')) return
   if (!isQualitySupportedByList(preferredQuality, qualityList.value?.[musicInfo.source])) return
   const key = musicInfo.id
-  if (kwDetailFetched.has(key)) return
-  let task = kwDetailFetching.get(key)
+  if (qualityDetailFetched.has(key)) return
+  let task = qualityDetailFetching.get(key)
   if (!task) {
-    const getQualityDetail = (musicSdk.kw as any)?.getQualityDetail
+    const getQualityDetail = (musicSdk as any)[musicInfo.source]?.getQualityDetail
     if (!getQualityDetail) return
     task = Promise.resolve()
       .then(() => getQualityDetail(toOldMusicInfo(musicInfo)))
       .then(({ types }: { types?: LX.Music.MusicQualityType[] }) => {
-        if (types?.length) kwDetailFetched.add(key)
+        if (types?.length) qualityDetailFetched.add(key)
         const changed = mergeQualityDetail(musicInfo, types)
         if (changed) {
           const listId = playInfo.playerListId
@@ -49,12 +49,12 @@ const enrichKwQuality = async(musicInfo: LX.Music.MusicInfoOnline, preferredQual
         }
       })
       .catch((err: any) => {
-        console.debug('kw quality detail enrich failed:', err)
+        console.debug(`${musicInfo.source} quality detail enrich failed:`, err)
       })
       .finally(() => {
-        kwDetailFetching.delete(key)
+        qualityDetailFetching.delete(key)
       })
-    kwDetailFetching.set(key, task)
+    qualityDetailFetching.set(key, task)
   }
   await task
 }
@@ -111,7 +111,7 @@ export const getMusicUrl = async({ musicInfo, quality, isRefresh, allowToggleSou
   //   // return Promise.reject(new Error('该歌曲没有可播放的音频'))
   // }
   const preferredQuality = quality ?? getPlayQualityBySource(musicInfo)
-  if (!quality && musicInfo.source == 'kw') await enrichKwQuality(musicInfo, preferredQuality)
+  if (!quality) await enrichMusicQuality(musicInfo, preferredQuality)
   const targetQuality = quality ?? getPlayQuality(preferredQuality, musicInfo)
   const hasWyCookie = musicInfo.source == 'wy' && !!appSetting['common.wy_cookie'].trim()
   const cachedUrl = await getStoreMusicUrl(musicInfo, targetQuality)

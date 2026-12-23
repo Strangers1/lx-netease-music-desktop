@@ -22,10 +22,16 @@ export default {
       if (privilege.id !== item.id) privilege = privileges.find(p => p.id === item.id)
       if (!privilege) return
 
-      if (privilege.maxBrLevel == 'hires') {
+      const levelType = {
+        hires: 'hires',
+        jymaster: 'master',
+        sky: 'atmos_plus',
+        jyeffect: 'atmos',
+      }[privilege.maxBrLevel]
+      if (levelType) {
         size = item.hr ? sizeFormate(item.hr.size) : null
-        types.push({ type: 'flac24bit', size })
-        _types.flac24bit = {
+        types.push({ type: levelType, size })
+        _types[levelType] = {
           size,
         }
       }

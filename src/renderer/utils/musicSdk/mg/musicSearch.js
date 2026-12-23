@@ -136,42 +136,34 @@ export default {
 
         const types = []
         const _types = {}
+        const pushQuality = (quality, type) => {
+          if (!quality || _types[quality]) return
+          const rawSize = Number(type.asize ?? type.isize ?? type.size ?? type.androidSize)
+          if (!rawSize) return
+          const size = sizeFormate(rawSize)
+          types.push({ type: quality, size })
+          _types[quality] = { size }
+        }
         data.audioFormats && data.audioFormats.forEach(type => {
-          let size
           switch (type.formatType) {
             case 'PQ':
-              size = sizeFormate(type.asize ?? type.isize)
-              types.push({ type: '128k', size })
-              _types['128k'] = {
-                size,
-              }
+              pushQuality('128k', type)
               break
             case 'HQ':
-              size = sizeFormate(type.asize ?? type.isize)
-              types.push({ type: '320k', size })
-              _types['320k'] = {
-                size,
-              }
+              pushQuality('320k', type)
               break
             case 'SQ':
-              size = sizeFormate(type.asize ?? type.isize)
-              types.push({ type: 'flac', size })
-              _types.flac = {
-                size,
-              }
+              pushQuality('flac', type)
               break
+            case 'ZQ':
             case 'ZQ24':
-              size = sizeFormate(type.asize ?? type.isize)
-              types.push({ type: 'flac24bit', size })
-              _types.flac24bit = {
-                size,
-              }
+              pushQuality('hires', type)
               break
           }
         })
 
         let img = data.img3 || data.img2 || data.img1 || null
-        if (img && !/https?:/.test(data.img3)) img = 'http://d.musicapp.migu.cn' + img
+        if (img && !/^https?:/.test(img)) img = 'http://d.musicapp.migu.cn' + img
 
         list.push({
           singer: formatSingerName(data.singerList),

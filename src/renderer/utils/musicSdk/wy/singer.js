@@ -156,15 +156,21 @@ export default {
       if (lMusic) addType('128k', lMusic)
       if (hMusic) addType('320k', hMusic)
       if (sqMusic) addType('flac', sqMusic)
-      if (hrMusic) addType('flac24bit', hrMusic)
+      if (hrMusic) addType('hires', hrMusic)
 
       if (!types.length) {
         const maxbr = item.privilege?.maxbr
         if (maxbr >= 128000) addType('128k', lMusic)
         if (maxbr >= 320000) addType('320k', hMusic)
         if (maxbr >= 999000) addType('flac', sqMusic)
-        if (item.privilege?.maxBrLevel == 'hires') addType('flac24bit', hrMusic)
       }
+      const levelType = {
+        hires: 'hires',
+        jymaster: 'master',
+        sky: 'atmos_plus',
+        jyeffect: 'atmos',
+      }[item.privilege?.maxBrLevel]
+      if (levelType) addType(levelType, hrMusic ?? item.hrMusic ?? item.hr ?? item.jmMusic ?? item.jm)
 
       const rawDuration = item.duration ?? item.dt ?? 0
       const interval = formatPlayTime(rawDuration > 10000 ? rawDuration / 1000 : rawDuration)

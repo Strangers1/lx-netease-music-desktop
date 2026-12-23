@@ -5,21 +5,37 @@ import getMusicInfo from './musicInfo'
 
 type QualityMap = Partial<Record<LX.Quality, { size: string | null }>>
 
-const qualityMap: Array<[string, LX.Quality]> = [
-  ['size_128mp3', '128k'],
-  ['size_320mp3', '320k'],
-  ['size_flac', 'flac'],
-  ['size_hires', 'hires'],
-]
+interface QualityDetailResult {
+  types: LX.Music.MusicQualityType[]
+  _types: QualityMap
+}
 
-const pushType = (types: LX.Music.MusicQualityType[], _types: QualityMap, type: LX.Quality, size: number) => {
-  if (!size || type in _types) return
-  const formatted = sizeFormate(size)
+const pushType = (types: LX.Music.MusicQualityType[], _types: QualityMap, type: LX.Quality, size: number | string | null | undefined) => {
+  const num = Number(size)
+  if (!num || type in _types) return
+  const formatted = sizeFormate(num)
   types.push({ type, size: formatted })
   _types[type] = { size: formatted }
 }
 
-export const getQualityDetail = async(songInfo: any): Promise<{ types: LX.Music.MusicQualityType[], _types: QualityMap }> => {
+const parseTrackFile = (file: any): QualityDetailResult => {
+  const types: LX.Music.MusicQualityType[] = []
+  const _types: QualityMap = {}
+  if (!file) return { types, _types }
+  pushType(types, _types, '128k', file.size_128mp3)
+  pushType(types, _types, '320k', file.size_320mp3)
+  pushType(types, _types, 'flac', file.size_flac)
+  pushType(types, _types, 'hires', file.size_hires)
+  if (Array.isArray(file.size_new)) {
+    // size_new[0]=master [1]=atmos [2]=atmos_plus
+    pushType(types, _types, 'master', file.size_new[0])
+    pushType(types, _types, 'atmos', file.size_new[1])
+    pushType(types, _types, 'atmos_plus', file.size_new[2])
+  }
+  return { types, _types }
+}
+
+export const getQualityDetail = async(songInfo: any): Promise<QualityDetailResult> => {
   let id = songInfo.songId
   if (!id) {
     const info: any = await getMusicInfo(songInfo.songmid).catch(() => null)
@@ -45,23 +61,48 @@ export const getQualityDetail = async(songInfo: any): Promise<{ types: LX.Music.
     if (statusCode != 200 || body?.code != 0) throw new Error('获取音质信息失败')
     const file = body.req?.data?.tracks?.[0]?.file
     if (!file) throw new Error('获取音质信息失败')
-
-    const types: LX.Music.MusicQualityType[] = []
-    const _types: QualityMap = {}
-    for (const [field, type] of qualityMap) {
-      pushType(types, _types, type, file[field])
-    }
-    if (Array.isArray(file.size_new)) {
-      // size_new[0]=master [1]=atmos [2]=atmos_plus
-      const map: Array<[number, LX.Quality]> = [
-        [0, 'master'],
-        [1, 'atmos'],
-        [2, 'atmos_plus'],
-      ]
-      for (const [index, type] of map) {
-        pushType(types, _types, type, file.size_new[index])
-      }
-    }
-    return { types, _types }
+    return parseTrackFile(file)
   })
+}
+
+const fetchBatch = async(songIds: Array<string | number>): Promise<Record<string, QualityDetailResult>> => {
+  const requestObj = httpFetch('https://u.y.qq.com/cgi-bin/musicu.fcg', {
+    method: 'post',
+    headers: {
+      'User-Agent': 'Mozilla/5.0 (compatible; MSIE 9.0; Windows NT 6.1; WOW64; Trident/5.0)',
+    },
+    body: {
+      comm: { ct: '19', cv: '1859', uin: '0' },
+      req: {
+        module: 'music.trackInfo.UniformRuleCtrl',
+        method: 'CgiGetTrackInfo',
+        param: { types: Array(songIds.length).fill(1), ids: songIds, ctx: 0 },
+      },
+    },
+  } as any) as any
+
+  return requestObj.promise.then(({ statusCode, body }: any) => {
+    const map: Record<string, QualityDetailResult> = {}
+    if (statusCode != 200 || body?.code != 0) return map
+    for (const track of body.req?.data?.tracks ?? []) {
+      if (!track?.file) continue
+      const detail = parseTrackFile(track.file)
+      if (detail.types.length) map[String(track.id)] = detail
+    }
+    return map
+  }).catch(() => ({}))
+}
+
+/**
+ * 批量获取歌单歌曲的音质详情，返回 { [songId]: { types, _types } }
+ */
+export const getBatchMusicQualityInfo = async(rawList: any[]): Promise<Record<string, QualityDetailResult>> => {
+  const ids = (rawList || []).filter(item => item?.id != null).map(item => item.id)
+  if (!ids.length) return {}
+  const chunks: Array<Array<string | number>> = []
+  for (let i = 0; i < ids.length; i += 100) chunks.push(ids.slice(i, i + 100))
+  const maps = await Promise.all(chunks.map(fetchBatch))
+  const result: Record<string, QualityDetailResult> = {}
+  for (const map of maps) Object.assign(result, map)
+  return result
 }

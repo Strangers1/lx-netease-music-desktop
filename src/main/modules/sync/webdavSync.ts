@@ -75,6 +75,15 @@ let downloadTasksChanged = false
 let isSyncing = false
 let syncTimer: NodeJS.Timeout | null = null
 let isRegistered = false
+const remoteListsWatch: {
+  timer: NodeJS.Timeout | null
+  key: string
+  checking: boolean
+} = {
+  timer: null,
+  key: '',
+  checking: false,
+}
 
 const setListsChanged = (changed: boolean) => {
   listsChanged = changed
@@ -1257,9 +1266,63 @@ const markListsChangedIfLocal = async(isRemote?: boolean) => {
   if (!isRemote) markListsChanged()
 }
 
+const getRemoteListsMetaKey = async() => {
+  try {
+    const info = await webdav.getFileInfo(getRemoteListsFilePath())
+    if (!info) return 'none'
+    return `${info.etag}|${info.lastModified}|${info.contentLength}`
+  } catch {
+    return ''
+  }
+}
+
+// LX-X 移动端自动同步只上传本地数据，可能会把桌面端刚同步的收藏歌单覆盖回旧列表。
+// 桌面端运行期间以轻量 PROPFIND 感知云端 playlists.json 变化，自动把双方歌单合并并回写云端。
+const healRemoteListsFromLocal = async() => {
+  if (remoteListsWatch.checking) return
+  if (!global.lx.appSetting['sync.webdav.url'] || !isAutoSyncEnabled() || !global.lx.appSetting['sync.webdav.syncLists']) return
+  if (isSyncing) return
+  remoteListsWatch.checking = true
+  let locked = false
+  try {
+    const key = await getRemoteListsMetaKey()
+    if (!key || key === remoteListsWatch.key) return
+    remoteListsWatch.key = key
+    setSyncing(true)
+    locked = true
+    const remoteListsPath = getRemoteListsFilePath()
+    const remoteData = await readRemoteLists(remoteListsPath)
+    if (!remoteData || !hasListData(remoteData.data)) return
+    const localData = await getLocalListData()
+    const mergedData = mergeListsForUpload(localData, remoteData.data)
+    const remoteNormalized = normalizeUserListOrigin(remoteData.data)
+    await syncMergedListsToLocal(mergedData, localData)
+    if (!isSameListData(mergedData, remoteNormalized)) {
+      log.info('[WebDAV Sync] Remote playlists changed or were overwritten, re-upload merged lists to keep both sides')
+      await uploadLists(remoteListsPath, mergedData, remoteData)
+    }
+    remoteListsWatch.key = await getRemoteListsMetaKey()
+  } catch (err: any) {
+    remoteListsWatch.key = ''
+    log.error('[WebDAV Sync] Remote lists watch sync failed:', err?.stack ?? err?.message ?? err)
+  } finally {
+    if (locked) setSyncing(false)
+    remoteListsWatch.checking = false
+  }
+}
+
+const startRemoteListsWatch = () => {
+  if (remoteListsWatch.timer) return
+  remoteListsWatch.timer = setInterval(() => {
+    void healRemoteListsFromLocal()
+  }, 15000)
+  remoteListsWatch.timer.unref?.()
+}
+
 export const registerWebDAVSync = () => {
   if (isRegistered) return
   isRegistered = true
+  startRemoteListsWatch()
 
   global.lx.event_list.on('list_data_overwrite', async(_listData, isRemote) => {
     await markListsChangedIfLocal(isRemote)

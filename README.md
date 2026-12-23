@@ -94,7 +94,7 @@
 - 请求层对连接重置类错误自动重试一次；WebDAV 增加请求超时和 `423 Locked` 线性退避重试。
 - WebSocket 同步客户端开启 `followRedirects`，改善反向代理或重定向环境下的连接。
 - WebDAV 同步与 LX-X 移动端保持一致：使用 `playlists.json`（兼容读取旧 `lists.json`）、`settings.json`、`user_apis.json`、`download-tasks.json`、`cookies.json`、`themes.zip`、`images.zip`，其中 `themes.zip` / `images.zip` 采用移动端可解析的 STORE 模式 ZIP 并自动合并云端已有资源。
-- 桌面端不再提供不存在的「听歌统计」同步选项，也不会读写或覆盖 `play-stats.json`；上传歌单时与云端取并集并补齐移动端 `origin` 字段、保留 `playHistory`/`playStats`/`downloadTasks`；上传设置时保留移动端专有设置键，下载设置时只应用桌面端存在的键并过滤敏感字段。
+- 桌面端不再提供不存在的「听歌统计」同步选项，也不会读写或覆盖 `play-stats.json`；上传歌单时与云端取并集并补齐移动端 `origin` 字段、保留 `playHistory`/`playStats`/`downloadTasks`；桌面端运行期间每 15 秒用轻量 `PROPFIND` 检查云端歌单，检测到被 LX-X 自动同步覆盖时自动合并双方歌单并回写；上传设置时保留移动端专有设置键，下载设置时只应用桌面端存在的键并过滤敏感字段。
 - 自动更新固定检查 `Strangers1/lx-netease-music-desktop` 的 Releases，不再使用原仓库更新地址；fork 版本号采用 `LX-N-plus-日期-序号` 的 Release 命名（内部 SemVer `4.0.0-LX-N-plus.日期.序号`）。
 
 ### 构建说明

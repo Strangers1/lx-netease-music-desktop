@@ -159,9 +159,13 @@ export default {
         albumMid: item.album.mid,
         strMediaMid: item.file.media_mid,
         songmid: item.mid,
-        img: (item.album.name === '' || item.album.name === '空')
-          ? item.singer?.length ? `https://y.gtimg.cn/music/photo_new/T001R500x500M000${item.singer[0].mid}.jpg` : ''
-          : `https://y.gtimg.cn/music/photo_new/T002R500x500M000${item.album.mid}.jpg`,
+        img: (() => {
+          const albumMid = item.album?.mid ?? ''
+          const singerMid = item.singer?.find?.(s => s.mid)?.mid ?? ''
+          if (albumMid && albumMid !== '空') return `https://y.gtimg.cn/music/photo_new/T002R500x500M000${albumMid}.jpg`
+          if (singerMid) return `https://y.gtimg.cn/music/photo_new/T001R500x500M000${singerMid}.jpg`
+          return ''
+        })(),
         lrc: null,
         otherSource: null,
         types,

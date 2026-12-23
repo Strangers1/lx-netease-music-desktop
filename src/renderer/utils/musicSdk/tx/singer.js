@@ -66,9 +66,12 @@ export const filterMusicInfoItem = item => {
     songId: item.id,
     songmid: item.mid,
     strMediaMid: item.file.media_mid,
-    img: (albumId === '' || albumId === '空')
-      ? item.singer?.length ? `https://y.gtimg.cn/music/photo_new/T001R500x500M000${item.singer[0].mid}.jpg` : ''
-      : `https://y.gtimg.cn/music/photo_new/T002R500x500M000${albumMid}.jpg`,
+    img: (() => {
+      const singerMid = item.singer?.find?.(s => s.mid)?.mid ?? ''
+      if (albumMid && albumMid !== '空') return `https://y.gtimg.cn/music/photo_new/T002R500x500M000${albumMid}.jpg`
+      if (singerMid) return `https://y.gtimg.cn/music/photo_new/T001R500x500M000${singerMid}.jpg`
+      return ''
+    })(),
     types,
     _types,
     typeUrl: {},
@@ -251,7 +254,7 @@ export default {
         info: {
           name: item.albumName,
           author: item.singerName,
-          img: `https://y.gtimg.cn/music/photo_new/T002R500x500M000${item.albumMid}.jpg`,
+          img: item.albumMid ? `https://y.gtimg.cn/music/photo_new/T002R500x500M000${item.albumMid}.jpg` : '',
           desc: null,
         },
       }

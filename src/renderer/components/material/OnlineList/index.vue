@@ -33,7 +33,7 @@
               >
                 <div class="list-item-cell no-select num" style="flex: 0 0 5%;" @click.stop>{{ index + 1 }}</div>
                 <div class="list-item-cell auto name">
-                  <div v-if="item.meta.picUrl" :class="$style.cover"><img :src="item.meta.picUrl" loading="lazy" decoding="async"></div>
+                  <div :class="$style.cover"><img v-if="item.meta.picUrl" :key="item.meta.picUrl" :src="item.meta.picUrl" loading="lazy" decoding="async" @error="handleCoverError"></div>
                   <span class="select name" :class="$style.titleText" :aria-label="item.alias ? `${item.name} (${item.alias})` : item.name">
                     {{ item.name }}<span v-if="item.alias" :class="$style.alias">({{ item.alias }})</span>
                   </span>
@@ -80,7 +80,7 @@
               >
                 <div class="list-item-cell no-select num" style="flex: 0 0 5%;" @click.stop>{{ index + 1 }}</div>
                 <div class="list-item-cell auto name">
-                  <div v-if="item.meta.picUrl" :class="$style.cover"><img :src="item.meta.picUrl" loading="lazy" decoding="async"></div>
+                  <div :class="$style.cover"><img v-if="item.meta.picUrl" :key="item.meta.picUrl" :src="item.meta.picUrl" loading="lazy" decoding="async" @error="handleCoverError"></div>
                   <span class="select name" :class="$style.titleText" :aria-label="item.alias ? `${item.name} (${item.alias})` : item.name">
                     {{ item.name }}<span v-if="item.alias" :class="$style.alias">({{ item.alias }})</span>
                   </span>
@@ -339,6 +339,9 @@ export default {
           break
       }
     }
+    const handleCoverError = (event) => {
+      event.target.style.display = 'none'
+    }
     const scrollToTop = () => {
       listRef.value.scrollTo(0, true)
     }
@@ -375,6 +378,7 @@ export default {
 
       scrollToTop,
       scrollToIndex,
+      handleCoverError,
       actionButtonsVisible,
       playerInfo,
       wyLikedSongIds,
@@ -442,16 +446,29 @@ export default {
 }
 
 .cover {
+  position: relative;
   flex: none;
   width: 4.35em;
   height: 4.35em;
   margin-right: .58em;
   border-radius: 5px;
   overflow: hidden;
-  background-position: center;
-  background-size: cover;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background-color: var(--color-000);
+  color: var(--color-font-label);
+
+  &::before {
+    content: '♪';
+    font-size: 1.7em;
+    line-height: 1;
+    opacity: .65;
+  }
 
   img {
+    position: relative;
+    z-index: 1;
     width: 100%;
     height: 100%;
     object-fit: cover;

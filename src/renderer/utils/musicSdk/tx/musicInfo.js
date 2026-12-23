@@ -103,9 +103,12 @@ export default (songmid) => {
       albumMid: item.album?.mid ?? '',
       strMediaMid: item.file.media_mid,
       songmid: item.mid,
-      img: (albumId === '' || albumId === '空')
-        ? item.singer?.length ? `https://y.gtimg.cn/music/photo_new/T001R500x500M000${item.singer[0].mid}.jpg` : ''
-        : `https://y.gtimg.cn/music/photo_new/T002R500x500M000${albumId}.jpg`,
+      img: (() => {
+        const singerMid = item.singer?.find?.(s => s.mid)?.mid ?? ''
+        if (albumId && albumId !== '空') return `https://y.gtimg.cn/music/photo_new/T002R500x500M000${albumId}.jpg`
+        if (singerMid) return `https://y.gtimg.cn/music/photo_new/T001R500x500M000${singerMid}.jpg`
+        return ''
+      })(),
       types,
       _types,
       typeUrl: {},

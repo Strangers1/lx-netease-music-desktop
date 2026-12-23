@@ -2,6 +2,7 @@ import { hasQuality, mergeQualityDetail } from '@common/utils/quality'
 import { toOldMusicInfo } from '@common/utils/tools'
 import { updateListMusics } from '@renderer/store/list/action'
 import { getBatchQualityList as getWyBatchQualityList } from '@renderer/utils/musicSdk/wy/quality_detail'
+import { getBatchMusicInfo as getWyBatchMusicInfo } from '@renderer/utils/musicSdk/wy/musicInfo'
 import {
   getBatchMusicQualityInfo,
   getQualityDetail as getTxQualityDetail,
@@ -22,9 +23,17 @@ const SOURCE_MAX_QUALITY: Partial<Record<LX.OnlineSource, LX.Quality>> = {
 }
 
 const attempted = new Set<string>()
+const attemptedWyMeta = new Set<string>()
 const inFlightLists = new Set<string>()
 
 const getAttemptKey = (listId: string, musicInfo: OnlineMusicInfo, target: LX.Quality) => `${listId}:${musicInfo.source}:${musicInfo.id}:${target}`
+
+const hasValidWyArtists = (artists: any) => Array.isArray(artists) && artists.length > 0 && artists.every(artist => artist?.id != null && artist?.name)
+
+const needsWyMeta = (item: OnlineMusicInfo) => {
+  const meta = item.meta as any
+  return !meta || !hasValidWyArtists(meta.artists) || meta.albumId == null || !meta.albumName
+}
 
 const isMissingTarget = (musicInfo: OnlineMusicInfo, target: LX.Quality) => {
   const meta = musicInfo.meta as any
@@ -87,15 +96,51 @@ export const enrichListQuality = async(listId: string, list: LX.Music.MusicInfo[
   }
 
   try {
-    // 网易云：批量音质详情
-    const wyItems = collect('wy').filter(({ item }) => (item.meta as any).songId != null)
-    if (wyItems.length) {
-      const qualityMap = await getWyBatchQualityList(wyItems.map(({ item }) => (item.meta as any).songId))
-      for (const { item, key } of wyItems) {
-        const detail = qualityMap[String((item.meta as any).songId)]
-        if (!detail?.types?.length) continue
-        attempted.add(key)
-        applyDetail(item, detail.types)
+    // 网易云：补齐历史歌单缺失的歌手/专辑跳转信息，并批量补齐音质详情
+    const wyQualityItems = collect('wy').filter(({ item }) => (item.meta as any).songId != null)
+    const wyMetaItems: Array<{ item: OnlineMusicInfo, key: string, songId: any }> = []
+    for (const rawItem of list) {
+      if (!rawItem || rawItem.source != 'wy') continue
+      const item = rawItem
+      const meta = item.meta as any
+      const songId = meta.songId ?? String(item.id).replace(/^wy_/, '')
+      if (!songId || !needsWyMeta(item)) continue
+      const key = `${listId}:wy:${item.id}:meta`
+      if (attemptedWyMeta.has(key)) continue
+      wyMetaItems.push({ item, key, songId })
+    }
+    if (wyQualityItems.length || wyMetaItems.length) {
+      if (wyQualityItems.length) {
+        const qualityMap = await getWyBatchQualityList(wyQualityItems.map(({ item }) => (item.meta as any).songId))
+        for (const { item, key } of wyQualityItems) {
+          const detail = qualityMap[String((item.meta as any).songId)]
+          if (!detail?.types?.length) continue
+          attempted.add(key)
+          applyDetail(item, detail.types)
+        }
+      }
+      if (wyMetaItems.length) {
+        const infoMap = await getWyBatchMusicInfo(wyMetaItems.map(({ songId }) => songId)) as Record<string, { artists?: Array<{ id: number, name: string }>, albumId?: number, albumName?: string }>
+        for (const { item, key, songId } of wyMetaItems) {
+          const detail = infoMap[String(songId)]
+          if (!detail) continue
+          attemptedWyMeta.add(key)
+          const meta = item.meta as any
+          let changed = false
+          if (detail.artists?.length && !hasValidWyArtists(meta.artists)) {
+            meta.artists = detail.artists
+            changed = true
+          }
+          if (detail.albumId != null && meta.albumId == null) {
+            meta.albumId = detail.albumId
+            changed = true
+          }
+          if (detail.albumName && !meta.albumName) {
+            meta.albumName = detail.albumName
+            changed = true
+          }
+          if (changed) updated.set(item.id, item)
+        }
       }
       await flush()
     }

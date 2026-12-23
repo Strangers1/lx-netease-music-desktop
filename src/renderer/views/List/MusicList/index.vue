@@ -56,7 +56,10 @@
             </template>
             <span v-else class="select" :aria-label="item.singer">{{ item.singer }}</span>
           </div>
-          <div class="list-item-cell" style="flex: 0 0 20%;"><span class="select" :aria-label="item.meta.albumName">{{ item.meta.albumName }}</span></div>
+          <div class="list-item-cell" style="flex: 0 0 20%;">
+            <button v-if="item.source === 'wy' && item.meta.albumId" type="button" :class="$style.linkText" @click.stop="openWyAlbum(item)">{{ item.meta.albumName }}</button>
+            <span v-else class="select" :aria-label="item.meta.albumName">{{ item.meta.albumName }}</span>
+          </div>
           <div class="list-item-cell" style="flex: 0 0 8%;"><span class="no-select">{{ item.interval || '--/--' }}</span></div>
           <div class="list-item-cell" style="flex: 0 0 18%; padding-left: 0; padding-right: 0;">
             <material-list-buttons :index="index" :download-btn="assertApiSupport(item.source) && item.source != 'local'" @btn-click="handleListBtnClick" />
@@ -98,7 +101,10 @@
             </template>
             <span v-else class="select" :aria-label="item.singer">{{ item.singer }}</span>
           </div>
-          <div class="list-item-cell" style="flex: 0 0 26%;"><span class="select" :aria-label="item.meta.albumName">{{ item.meta.albumName }}</span></div>
+          <div class="list-item-cell" style="flex: 0 0 26%;">
+            <button v-if="item.source === 'wy' && item.meta.albumId" type="button" :class="$style.linkText" @click.stop="openWyAlbum(item)">{{ item.meta.albumName }}</button>
+            <span v-else class="select" :aria-label="item.meta.albumName">{{ item.meta.albumName }}</span>
+          </div>
           <div class="list-item-cell" style="flex: 0 0 10%;"><span class="no-select">{{ item.interval || '--/--' }}</span></div>
         </div>
       </base-virtualized-list>
@@ -335,6 +341,16 @@ export default {
         },
       })
     }
+    const openWyAlbum = musicInfo => {
+      if (musicInfo.source !== 'wy' || !musicInfo.meta.albumId) return
+      void router.push({
+        path: '/netease/album',
+        query: {
+          id: String(musicInfo.meta.albumId),
+          name: musicInfo.meta.albumName,
+        },
+      })
+    }
 
     return {
       listItemHeight,
@@ -375,6 +391,7 @@ export default {
       scrollToTop,
       getWyArtists,
       openWyArtist,
+      openWyAlbum,
       getQualityTag,
 
       isShowSearchBar,

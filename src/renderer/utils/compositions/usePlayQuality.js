@@ -2,14 +2,15 @@ import { computed, ref } from '@common/utils/vueTools'
 import { useI18n } from '@renderer/plugins/i18n'
 import { qualityList } from '@renderer/store'
 import { appSetting, updateSetting } from '@renderer/store/setting'
-import { isPlay, playMusicInfo } from '@renderer/store/player/state'
+import { isPlay, playInfo, playMusicInfo } from '@renderer/store/player/state'
 import { setAllStatus } from '@renderer/store/player/action'
+import { updateListMusics } from '@renderer/store/list/action'
 import { getMusicUrl } from '@renderer/core/music'
 import { getPlayQuality, getPlayQualityBySource } from '@renderer/core/music/utils'
 import { getCurrentTime, setCurrentTime, setPlay, setResource } from '@renderer/plugins/player'
 import musicSdk from '@renderer/utils/musicSdk'
 import { toOldMusicInfo } from '@common/utils/tools'
-import { hasQuality, isQualitySupportedByList } from '@common/utils/quality'
+import { hasQuality, isQualitySupportedByList, mergeQualityDetail } from '@common/utils/quality'
 import { getQualityBadge, getQualityLabel } from '@renderer/utils/quality'
 
 // 音质档位从高到低（切换弹层按此顺序展示）
@@ -112,22 +113,10 @@ export default () => {
       const { types } = await getQualityDetail(toOldMusicInfo(musicInfo))
       if (types?.length) {
         qualityDetailFetched.add(musicInfo.id)
-        const meta = musicInfo.meta
-        if (!meta._qualitys) meta._qualitys = {}
-        if (!Array.isArray(meta.qualitys)) meta.qualitys = []
-        for (const item of types) {
-          if (!item?.type) continue
-          const alias = aliasOf(item.type)
-          if (alias && !meta._qualitys[alias]) meta._qualitys[alias] = item
-          if (hasQuality(meta._qualitys, item.type)) {
-            // 已有档位但缺少 hash/size 时用详情补全
-            if (!meta._qualitys[item.type]) meta._qualitys[item.type] = item
-            continue
-          }
-          meta._qualitys[item.type] = item
-          if (!meta.qualitys.some(quality => quality.type == item.type)) {
-            meta.qualitys.push(item)
-          }
+        const changed = mergeQualityDetail(musicInfo, types)
+        if (changed) {
+          const listId = playInfo.playerListId
+          if (listId && listId != 'download') updateListMusics([{ id: listId, musicInfo }])
         }
       }
     } catch (err) {

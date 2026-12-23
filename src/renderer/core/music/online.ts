@@ -1,5 +1,9 @@
 import { updateListMusics } from '@renderer/store/list/action'
 import { appSetting } from '@renderer/store/setting'
+import { qualityList } from '@renderer/store'
+import { playInfo } from '@renderer/store/player/state'
+import { toOldMusicInfo } from '@common/utils/tools'
+import { getQualityRank, hasQuality, isQualitySupportedByList, mergeQualityDetail } from '@common/utils/quality'
 import {
   saveLyric,
   saveMusicUrl,
@@ -9,6 +13,7 @@ import {
 import {
   buildLyricInfo,
   getPlayQuality,
+  getPlayQualityBySource,
   handleGetOnlineLyricInfo,
   handleGetOnlineMusicUrl,
   handleGetOnlinePicUrl,
@@ -16,6 +21,43 @@ import {
 } from './utils'
 import musicSdk from '@renderer/utils/musicSdk'
 import { wyVipType } from '@renderer/store/user/state'
+
+const kwDetailFetched = new Set<string>()
+const kwDetailFetching = new Map<string, Promise<void>>()
+
+const enrichKwQuality = async(musicInfo: LX.Music.MusicInfoOnline, preferredQuality: LX.Quality) => {
+  if (!musicInfo?.meta || !preferredQuality) return
+  // 只有用户期望高解析/臻品母带/全景声档位，且现有元数据没有该档位时才补全
+  if (hasQuality(musicInfo.meta._qualitys, preferredQuality)) return
+  const preferredRank = getQualityRank(preferredQuality)
+  if (preferredRank < 0 || preferredRank >= getQualityRank('flac')) return
+  if (!isQualitySupportedByList(preferredQuality, qualityList.value?.[musicInfo.source])) return
+  const key = musicInfo.id
+  if (kwDetailFetched.has(key)) return
+  let task = kwDetailFetching.get(key)
+  if (!task) {
+    const getQualityDetail = (musicSdk.kw as any)?.getQualityDetail
+    if (!getQualityDetail) return
+    task = Promise.resolve()
+      .then(() => getQualityDetail(toOldMusicInfo(musicInfo)))
+      .then(({ types }: { types?: LX.Music.MusicQualityType[] }) => {
+        if (types?.length) kwDetailFetched.add(key)
+        const changed = mergeQualityDetail(musicInfo, types)
+        if (changed) {
+          const listId = playInfo.playerListId
+          if (listId && listId != 'download') void updateListMusics([{ id: listId, musicInfo }])
+        }
+      })
+      .catch((err: any) => {
+        console.debug('kw quality detail enrich failed:', err)
+      })
+      .finally(() => {
+        kwDetailFetching.delete(key)
+      })
+    kwDetailFetching.set(key, task)
+  }
+  await task
+}
 
 const neteaseCookieMusicUrls = new Set<string>()
 
@@ -68,7 +110,9 @@ export const getMusicUrl = async({ musicInfo, quality, isRefresh, allowToggleSou
 
   //   // return Promise.reject(new Error('该歌曲没有可播放的音频'))
   // }
-  const targetQuality = quality ?? getPlayQuality(appSetting['player.playQualityBySource']?.[musicInfo.source] || appSetting['player.playQuality'], musicInfo)
+  const preferredQuality = quality ?? getPlayQualityBySource(musicInfo)
+  if (!quality && musicInfo.source == 'kw') await enrichKwQuality(musicInfo, preferredQuality)
+  const targetQuality = quality ?? getPlayQuality(preferredQuality, musicInfo)
   const hasWyCookie = musicInfo.source == 'wy' && !!appSetting['common.wy_cookie'].trim()
   const cachedUrl = await getStoreMusicUrl(musicInfo, targetQuality)
   if (cachedUrl && !isRefresh && !hasWyCookie) return cachedUrl

@@ -7,6 +7,10 @@ const boardList = [{ id: 'kw__93', name: '飙升榜', bangid: '93' }, { id: 'kw_
 
 const sortQualityArray = array => {
   const qualityMap = {
+    master: 7,
+    atmos_plus: 6,
+    atmos: 5,
+    hires: 4,
     flac24bit: 4,
     flac: 3,
     '320k': 2,
@@ -121,9 +125,21 @@ export default {
         qualitys.add(quality)
 
         switch (quality) {
+          case '20900':
+            types.push({ type: 'master', size })
+            _types.master = { size }
+            break
+          case '20501':
+            types.push({ type: 'atmos_plus', size })
+            _types.atmos_plus = { size }
+            break
+          case '20201':
+            types.push({ type: 'atmos', size })
+            _types.atmos = { size }
+            break
           case '4000':
-            types.push({ type: 'flac24bit', size })
-            _types.flac24bit = { size }
+            types.push({ type: 'hires', size })
+            _types.hires = { size }
             break
           case '2000':
             types.push({ type: 'flac', size })

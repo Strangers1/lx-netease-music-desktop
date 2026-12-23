@@ -84,6 +84,32 @@ export const ensureQualityAliases = (musicInfo: LX.Music.MusicInfo): LX.Music.Mu
   return musicInfo
 }
 
+/**
+ * 把音质详情合并进歌曲 meta，返回是否有新增档位。
+ */
+export const mergeQualityDetail = (musicInfo: LX.Music.MusicInfo, types: LX.Music.MusicQualityType[] | null | undefined): boolean => {
+  if (!musicInfo || (musicInfo as any).source == 'local' || !Array.isArray(types) || !types.length) return false
+  const meta = musicInfo.meta as LX.Music.MusicInfoOnline['meta']
+  if (!meta) return false
+  if (!meta._qualitys) meta._qualitys = {} as any
+  if (!Array.isArray(meta.qualitys)) meta.qualitys = []
+  let changed = false
+  for (const item of types) {
+    if (!item?.type) continue
+    const qualitys = meta._qualitys as Record<string, any>
+    const alias = (QUALITY_ALIAS as Record<string, LX.Quality | undefined>)[item.type]
+    if (alias && !qualitys[alias]) {
+      qualitys[alias] = item
+      changed = true
+    }
+    if (qualitys[item.type]) continue
+    qualitys[item.type] = item
+    changed = true
+    if (!meta.qualitys.some(quality => quality.type == item.type)) meta.qualitys.push(item as any)
+  }
+  return changed
+}
+
 export const getQualityLabel = (quality: LX.Quality): string => {
   switch (quality) {
     case 'master':

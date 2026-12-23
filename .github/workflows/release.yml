@@ -1,9 +1,7 @@
-name: Build
+name: Build and Release
 
 on:
-  push:
-    branches:
-      - main
+  workflow_dispatch:
 
 permissions:
   contents: write
@@ -12,244 +10,51 @@ env:
   IS_CI: 'true'
 
 jobs:
-  PrepareRelease:
-    name: Prepare Release
-    runs-on: ubuntu-latest
-    steps:
-      - name: Check out git repository
-        uses: actions/checkout@v6
-
-      - name: Ensure release tag and release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-        run: |
-          set -euo pipefail
-          tag="v$(node -p "require('./package.json').version")"
-
-          git fetch origin "+refs/tags/${tag}:refs/tags/${tag}" || true
-
-          git config user.name "github-actions[bot]"
-          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git tag -f "$tag" "$GITHUB_SHA"
-          git push origin "refs/tags/${tag}" --force
-
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release edit "$tag" \
-              --target "$GITHUB_SHA" \
-              --title "$tag" \
-              --notes-file publish/changeLog.md
-          else
-            gh release create "$tag" \
-              --target "$GITHUB_SHA" \
-              --title "$tag" \
-              --notes-file publish/changeLog.md
-          fi
-
-  # CheckCode:
-  #   name: Lint Code
-  #   runs-on: ubuntu-latest
-  #   steps:
-  #     - name: Check out git repository
-  #       uses: actions/checkout@v6
-
-  #     - name: Install Node.js
-  #       uses: actions/setup-node@v4
-  #       with:
-  #         node-version: 20
-
-  #     - name: Cache file
-  #       uses: actions/cache@v4
-  #       with:
-  #         path: |
-  #           node_modules
-  #           $HOME/.cache/electron
-  #           $HOME/.cache/electron-builder
-  #           $HOME/.npm/_prebuilds
-  #         key: ${{ runner.os }}-build-caches-${{ hashFiles('**/package-lock.json') }}
-  #         restore-keys: |
-  #           ${{ runner.os }}-build-
-
-  #     - name: Install Dependencies
-  #       run: |
-  #         npm ci
-
-  #     - name: Lint src code
-  #       run: npm run lint
-
-  Windows:
-    name: Windows
+  windows-x64:
+    name: Windows x64
     runs-on: windows-latest
-    needs: PrepareRelease
-    # needs: CheckCode
     steps:
       - name: Check out git repository
         uses: actions/checkout@v6
 
-      - name: Get npm cache directory
+      - name: Setup Node.js
+        uses: actions/setup-node@v6
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Lint
+        run: npm run lint
+
+      - name: Build source
+        run: npm run build
+
+      - name: Package Windows x64 installer
+        run: npm run pack:win:setup:x64
+
+      - name: Package Windows x64 green archive
+        run: npm run pack:win:7z:x64
+
+      - name: Publish GitHub Release
         shell: pwsh
-        run: echo "NPM_CACHE=$(npm config get cache)" >> $env:GITHUB_ENV
-
-      - name: Show Env
-        run: echo "${{ env.NPM_CACHE }}"
-
-      - name: Setup Node Env
         env:
-          NPM_CACHE: ${{ env.NPM_CACHE }}
-        uses: ./.github/actions/setup
-
-      - name: Build src code
+          GH_TOKEN: ${{ github.token }}
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
-          git status --porcelain
-          npm run build
-
-      - name: Release package
-        run: |
-          npm run publish:win:7z:x64
-          npm run publish:win:7z:arm64
-          npm run publish:win:setup:arm64
-          npm run publish:win:setup:x64
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          BT_TOKEN: ${{ secrets.BT_TOKEN }}
-
-      - name: Generate file MD5
-        run: |
-          cd build
-          Get-FileHash *.exe,*.7z -Algorithm MD5 | Format-List
-
-
-  Windows_7:
-    name: Windows_7
-    runs-on: windows-latest
-    needs: PrepareRelease
-    # needs: CheckCode
-    steps:
-      - name: Check out git repository
-        uses: actions/checkout@v6
-
-      - name: Get npm cache directory
-        shell: pwsh
-        run: echo "NPM_CACHE=$(npm config get cache)" >> $env:GITHUB_ENV
-
-      - name: Setup Node Env
-        env:
-          NPM_CACHE: ${{ env.NPM_CACHE }}
-        uses: ./.github/actions/setup
-
-      - name: Prepare win7 undici env
-        run: |
-          npm install undici@5
-          Set-Content -Path .\src\common\utils\request.ts -Value "export * from './request_node16'"
-
-      - name: Build src code
-        env:
-          BUILD_WIN7: true
-        run: |
-          git status --porcelain
-          npm run build
-
-      - name: Prepare win7 electron env
-        run: |
-          npm install electron@22
-          pip.exe install setuptools
-
-      - name: Release win7 package
-        run: |
-          npm run publish:win7:setup:x64
-          npm run publish:win7:7z:x64
-          npm run publish:win7:7z:x86
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          BT_TOKEN: ${{ secrets.BT_TOKEN }}
-
-      - name: Generate file MD5
-        run: |
-          cd build
-          Get-FileHash *.exe,*.7z -Algorithm MD5 | Format-List
-
-  Mac:
-    name: Mac
-    runs-on: macos-latest
-    needs: PrepareRelease
-    # needs: CheckCode
-    steps:
-      - name: Check out git repository
-        uses: actions/checkout@v6
-
-      - name: Install python3 setuptools
-        run: brew install python-setuptools
-
-      - name: Get npm cache directory
-        shell: bash
-        run: echo "NPM_CACHE=$(npm config get cache)" >> $GITHUB_ENV
-
-      - name: Show Env
-        run: echo "${{ env.NPM_CACHE }}"
-      - name: Setup Node Env
-        env:
-          NPM_CACHE: ${{ env.NPM_CACHE }}
-        uses: ./.github/actions/setup
-
-      - name: Build src code
-        run: |
-          git status --porcelain
-          npm run build
-
-      - name: Release package
-        run: |
-          npm run publish:mac:dmg
-          npm run publish:mac:dmg:arm64
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          BT_TOKEN: ${{ secrets.BT_TOKEN }}
-
-      - name: Generate file MD5
-        run: |
-          cd build
-          md5 *.dmg
-
-  Linux:
-    name: Linux
-    runs-on: ubuntu-latest
-    needs: PrepareRelease
-    # needs: CheckCode
-    steps:
-      - name: Install package
-        run: sudo apt-get update && sudo apt-get install -y rpm libarchive-tools
-
-      - name: Check out git repository
-        uses: actions/checkout@v6
-
-      - name: Get npm cache directory
-        shell: bash
-        run: echo "NPM_CACHE=$(npm config get cache)" >> $GITHUB_ENV
-
-      - name: Show Env
-        run: echo "${{ env.NPM_CACHE }}"
-      - name: Setup Node Env
-        env:
-          NPM_CACHE: ${{ env.NPM_CACHE }}
-        uses: ./.github/actions/setup
-
-      - name: Build src code
-        run: |
-          git status --porcelain
-          npm run build
-
-      - name: Release package
-        run: |
-          npm run publish:linux:deb:amd64
-          npm run publish:linux:deb:arm64
-          npm run publish:linux:deb:armv7l
-          npm run publish:linux:appImage
-          npm run publish:linux:rpm
-          npm run publish:linux:pacman
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          BT_TOKEN: ${{ secrets.BT_TOKEN }}
-
-      - name: Generate file MD5
-        run: |
-          cd build
-          md5sum *.deb *.rpm *.pacman *.AppImage
+          $ErrorActionPreference = 'Stop'
+          $version = (node -p "require('./package.json').version").Trim()
+          $tag = "v$version"
+          $files = @(Get-ChildItem build -File | Where-Object { $_.Extension -in '.exe', '.7z', '.blockmap', '.yml' } | ForEach-Object { $_.FullName })
+          if ($files.Count -eq 0) { throw 'No release assets were generated.' }
+          Write-Host "Release tag: $tag"
+          $files | ForEach-Object { Write-Host "Asset: $_" }
+          gh release view $tag *> $null
+          if ($LASTEXITCODE -eq 0) {
+            gh release edit $tag --title "LX-N $tag" --notes-file publish/changeLog.md
+            gh release upload $tag @($files) --clobber
+          } else {
+            gh release create $tag @($files) --target $env:GITHUB_SHA --title "LX-N $tag" --notes-file publish/changeLog.md
+          }

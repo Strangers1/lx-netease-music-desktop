@@ -47,8 +47,8 @@ const options = {
   publish: [
     {
       provider: 'github',
-      owner: 'souvenp',
-      repo: 'lx-netease-music-desktop',
+      owner: (process.env.GITHUB_REPOSITORY || 'Strangers1/lx-netease-music-desktop').split('/')[0],
+      repo: (process.env.GITHUB_REPOSITORY || 'Strangers1/lx-netease-music-desktop').split('/')[1],
       releaseType: 'release',
     },
   ],

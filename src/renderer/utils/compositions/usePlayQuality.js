@@ -157,11 +157,13 @@ export default () => {
       if (wasPlaying) setPlay()
 
       if (persistSetting) {
-        updateSetting({ 'player.playQuality': quality })
-        // 同步音源优先音质，避免下次切歌又回到旧档位
-        const bySource = { ...(appSetting['player.playQualityBySource'] ?? {}) }
-        bySource[musicInfo.source] = quality
-        updateSetting({ 'player.playQualityBySource': bySource })
+        if (appSetting['player.playQualityMode'] === 'platform') {
+          const bySource = { ...(appSetting['player.playQualityBySource'] ?? {}) }
+          bySource[musicInfo.source] = quality
+          updateSetting({ 'player.playQualityBySource': bySource })
+        } else {
+          updateSetting({ 'player.playQuality': quality })
+        }
       }
     } catch (err) {
       // 切换失败时保持原来的播放资源与音质显示
@@ -178,7 +180,11 @@ export default () => {
   if (!settingQualityWatchInstalled) {
     settingQualityWatchInstalled = true
     watch(
-      () => [appSetting['player.playQuality'], appSetting['player.playQualityBySource']],
+      () => [
+        appSetting['player.playQuality'],
+        appSetting['player.playQualityMode'],
+        appSetting['player.playQualityBySource'],
+      ],
       () => {
         const musicInfo = playMusicInfo.musicInfo
         if (!isSwitchable(musicInfo) || window.lx.isPlayedStop) return

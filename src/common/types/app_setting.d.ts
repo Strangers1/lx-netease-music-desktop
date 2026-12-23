@@ -116,7 +116,12 @@ declare global {
       'player.playQuality': LX.Quality
 
       /**
-       * 各音源单独的优先播放音质，未设置时跟随全局 player.playQuality
+       * 音质模式：全局设置 / 单个平台设置
+       */
+      'player.playQualityMode': 'global' | 'platform'
+
+      /**
+       * 各音源单独的优先播放音质，平台模式下未设置时跟随全局 player.playQuality
        */
       'player.playQualityBySource': Partial<Record<LX.OnlineSource, LX.Quality>>
 

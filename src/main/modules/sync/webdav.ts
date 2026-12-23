@@ -105,29 +105,3 @@ export const downloadFileBuffer = async(path: string): Promise<Buffer | null> =>
   assertStatus(res.statusCode, [200], '下载文件')
   return Buffer.from(await res.body.arrayBuffer())
 }
-
-export interface WebdavFileInfo {
-  etag: string
-  lastModified: string
-  contentLength: number
-}
-
-export const getFileInfo = async(path: string): Promise<WebdavFileInfo | null> => {
-  const res = await requestWebdav(path, 'PROPFIND', {
-    headers: {
-      depth: '0',
-    },
-  })
-  if ([404, 409].includes(res.statusCode)) return null
-  assertStatus(res.statusCode, [200, 207], '查询文件信息')
-  const xml = await res.body.text()
-  const pick = (tag: string) => {
-    const match = new RegExp(`<(?:[\\w.-]+:)?${tag}(?:\\s[^>]*)?>([^<]*)<`, 'i').exec(xml)
-    return match?.[1]?.trim() ?? ''
-  }
-  return {
-    etag: pick('getetag'),
-    lastModified: pick('getlastmodified'),
-    contentLength: Number(pick('getcontentlength')) || 0,
-  }
-}

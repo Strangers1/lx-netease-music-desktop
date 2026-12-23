@@ -222,9 +222,11 @@ export const getOnlineOtherSourcePicByLocal = async(musicInfo: LX.Music.MusicInf
 export const TRY_QUALITYS_LIST = ['master', 'atmos_plus', 'atmos', 'hires', 'flac', '320k'] as const
 
 export const getPlayQualityBySource = (musicInfo: LX.Music.MusicInfoOnline): LX.Quality => {
-  const bySource = appSetting['player.playQualityBySource'] as Partial<Record<LX.OnlineSource, LX.Quality>> | undefined
-  const sourceQuality = bySource?.[musicInfo.source]
-  if (sourceQuality) return sourceQuality
+  if (appSetting['player.playQualityMode'] === 'platform') {
+    const bySource = appSetting['player.playQualityBySource'] as Partial<Record<LX.OnlineSource, LX.Quality>> | undefined
+    const sourceQuality = bySource?.[musicInfo.source]
+    if (sourceQuality) return sourceQuality
+  }
   return appSetting['player.playQuality']
 }
 

@@ -34,21 +34,27 @@ dd
     base-checkbox(id="setting_player_isMediaDeviceRemovedStopPlay" :model-value="appSetting['player.isMediaDeviceRemovedStopPlay']" :label="$t('setting__play_mediaDevice_remove_stop_play')" @update:model-value="updateSetting({'player.isMediaDeviceRemovedStopPlay': $event})")
 
 dd
-  h3#basic_play_quality {{ $t('setting__play_playQuality') }}
+  h3#basic_play_quality_mode {{ $t('setting__play_quality_mode') }}
   div
+    base-selection.gap-left(
+      :class="$style.qualityModeSelect"
+      :model-value="appSetting['player.playQualityMode']"
+      :list="qualityModeList" item-key="value" item-name="label"
+      @change="handleUpdateQualityMode($event.value)")
+
+dd
+  h3#basic_play_quality {{ appSetting['player.playQualityMode'] === 'global' ? $t('setting__play_quality_global') : $t('setting__play_playQuality') }}
+  div(v-if="appSetting['player.playQualityMode'] === 'global'")
     base-checkbox.gap-left(
       v-for="item in playQualityList" :id="`setting_play_quality_${item}`" :key="item"
       name="setting_play_quality" need :model-value="appSetting['player.playQuality']" :value="item" :label="qualityLabel(item)"
       @update:model-value="updateSetting({'player.playQuality': $event})")
-
-dd
-  h3#basic_play_quality_by_source {{ $t('setting__play_quality_by_source') }}
-  div
+  div(v-else)
     div(v-for="source in sourceList" :key="source" :class="$style.qualitySourceRow")
       span(:class="$style.qualitySourceName") {{ source }}
       base-selection(
         :class="$style.qualitySourceSelect"
-        :model-value="appSetting['player.playQualityBySource'][source] ?? ''"
+        :model-value="appSetting['player.playQualityBySource'][source] ?? appSetting['player.playQuality']"
         :list="sourceQualityList" item-key="value" item-name="label"
         @change="handleUpdateSourceQuality(source, $event.value)")
 
@@ -77,11 +83,15 @@ export default {
     const t = useI18n()
     const playQualityList = [...TRY_QUALITYS_LIST, '128k'].reverse()
     const qualityLabel = quality => getQualityLabel(quality)
-    const sourceList = ['wy', 'tx', 'kg', 'kw', 'mg']
-    const sourceQualityList = [
-      { value: '', label: t('setting__play_quality_follow_global') },
-      ...[...playQualityList].map(quality => ({ value: quality, label: qualityLabel(quality) })),
+    const qualityModeList = [
+      { value: 'global', label: t('setting__play_quality_scope_global') },
+      { value: 'platform', label: t('setting__play_quality_scope_platform') },
     ]
+    const handleUpdateQualityMode = mode => {
+      updateSetting({ 'player.playQualityMode': mode })
+    }
+    const sourceList = ['wy', 'tx', 'kg', 'kw', 'mg']
+    const sourceQualityList = [...playQualityList].map(quality => ({ value: quality, label: qualityLabel(quality) }))
     const handleUpdateSourceQuality = (source, quality) => {
       const current = appSetting['player.playQualityBySource'] ?? {}
       const next = quality
@@ -174,6 +184,8 @@ export default {
       handleUpdateMaxOutputChannelCount,
       playQualityList,
       qualityLabel,
+      qualityModeList,
+      handleUpdateQualityMode,
       sourceList,
       sourceQualityList,
       handleUpdateSourceQuality,
@@ -184,6 +196,11 @@ export default {
 </script>
 
 <style lang="less" module>
+.qualityModeSelect {
+  --selection-width: 260px;
+  width: 260px;
+}
+
 .qualitySourceRow {
   display: grid;
   grid-template-columns: 44px 260px;

@@ -37,6 +37,7 @@ const defaultSetting: LX.AppSetting = {
   'player.startupAutoPlay': false,
   'player.togglePlayMethod': 'listLoop',
   'player.playQuality': '128k',
+  'player.playQualityMode': 'global',
   'player.playQualityBySource': {},
   'player.isShowTaskProgess': true,
   'player.isShowStatusBarLyric': false,

@@ -32,6 +32,20 @@ export const QUALITY_BADGES: Partial<Record<LX.Quality, string>> = {
 
 const TAG_QUALITYS: LX.Quality[] = ['master', 'atmos_plus', 'atmos', 'hires', 'flac', 'wav', 'ape', '320k']
 
+const QUALITY_BADGE_CLASSES: Partial<Record<LX.Quality, string>> = {
+  master: 'badge-quality-master',
+  atmos_plus: 'badge-quality-atmos-plus',
+  atmos: 'badge-quality-atmos',
+  hires: 'badge-quality-hires',
+  flac24bit: 'badge-quality-hires',
+  flac: 'badge-quality-sq',
+  wav: 'badge-quality-sq',
+  ape: 'badge-quality-sq',
+  '320k': 'badge-quality-hq',
+  '192k': 'badge-quality-normal',
+  '128k': 'badge-quality-normal',
+}
+
 export const getQualityLabel = (quality: LX.Quality): string => QUALITY_LABELS[quality] ?? quality
 export const getQualityBadge = (quality: LX.Quality): string => QUALITY_BADGES[quality] ?? quality.toUpperCase()
 
@@ -50,7 +64,7 @@ export const getQualityTag = (musicInfo?: LX.Music.MusicInfo | null) => {
       quality,
       badge: getQualityBadge(quality),
       label: getQualityLabel(quality),
-      className: quality == 'flac' || quality == 'wav' || quality == 'ape' ? 'badge-quality-sq' : quality == '320k' ? 'badge-quality-hq' : 'badge-quality-hires',
+      className: QUALITY_BADGE_CLASSES[quality] ?? 'badge-quality-normal',
     }
   }
   return { quality: null as LX.Quality | null, badge: '', label: '', className: '' }

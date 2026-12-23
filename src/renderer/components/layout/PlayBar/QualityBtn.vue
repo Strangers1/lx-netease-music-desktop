@@ -161,13 +161,13 @@ export default {
   letter-spacing: .2px;
 }
 
-.badgeMaster { color: #e2461a; }
-.badgeAtmosPlus { color: #6a11cb; }
-.badgeAtmos { color: #11998e; }
-.badgeHires { color: #b06ab3; }
-.badgeSq { color: #eb3349; }
-.badgeHq { color: #1488cc; }
-.badgeNormal { color: #8e9eab; }
+.badgeMaster { color: var(--color-quality-master); }
+.badgeAtmosPlus { color: var(--color-quality-atmos-plus); }
+.badgeAtmos { color: var(--color-quality-atmos); }
+.badgeHires { color: var(--color-quality-hires); }
+.badgeSq { color: var(--color-quality-sq); }
+.badgeHq { color: var(--color-quality-hq); }
+.badgeNormal { color: var(--color-quality-normal); }
 
 .qualityName {
   flex: none;
@@ -182,13 +182,13 @@ export default {
   white-space: nowrap;
   background: none;
   color: var(--color-550);
-  &.badgeMaster { color: #e2461a; }
-  &.badgeAtmosPlus { color: #6a11cb; }
-  &.badgeAtmos { color: #0f9488; }
-  &.badgeHires { color: #a15ba8; }
-  &.badgeSq { color: #e03a4a; }
-  &.badgeHq { color: #1479b8; }
-  &.badgeNormal { color: #6d7b88; }
+  &.badgeMaster { color: var(--color-quality-master); }
+  &.badgeAtmosPlus { color: var(--color-quality-atmos-plus); }
+  &.badgeAtmos { color: var(--color-quality-atmos); }
+  &.badgeHires { color: var(--color-quality-hires); }
+  &.badgeSq { color: var(--color-quality-sq); }
+  &.badgeHq { color: var(--color-quality-hq); }
+  &.badgeNormal { color: var(--color-quality-normal); }
 }
 
 .qualitySize {

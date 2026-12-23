@@ -7,6 +7,13 @@
 }
 
 :root {
+  --color-quality-master: #e2461a;
+  --color-quality-atmos-plus: #6a11cb;
+  --color-quality-atmos: #11998e;
+  --color-quality-hires: #b06ab3;
+  --color-quality-sq: #eb3349;
+  --color-quality-hq: #1488cc;
+  --color-quality-normal: #8e9eab;
   --color-primary: rgb(77, 175, 124);
   --color-primary-alpha-100: rgba(77, 175, 124, 0.90);
   --color-primary-alpha-200: rgba(77, 175, 124, 0.80);
@@ -373,14 +380,26 @@ html {
   &.badge-theme-tertiary {
     color: var(--color-badge-tertiary);
   }
+  &.badge-quality-master {
+    color: var(--color-quality-master);
+  }
+  &.badge-quality-atmos-plus {
+    color: var(--color-quality-atmos-plus);
+  }
+  &.badge-quality-atmos {
+    color: var(--color-quality-atmos);
+  }
   &.badge-quality-hires {
-    color: #b22222;
+    color: var(--color-quality-hires);
   }
   &.badge-quality-sq {
-    color: #ffa900;
+    color: var(--color-quality-sq);
   }
   &.badge-quality-hq {
-    color: #007aff;
+    color: var(--color-quality-hq);
+  }
+  &.badge-quality-normal {
+    color: var(--color-quality-normal);
   }
   &.badge-vip {
     color: #d64541;

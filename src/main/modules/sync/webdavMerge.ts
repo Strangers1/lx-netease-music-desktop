@@ -150,11 +150,19 @@ const pickChangedItem = <T>(
 
 /**
  * 对带顺序的 ID 列表做三方顺序选择：
- * - 只有一端改变顺序时采用改变端顺序；
- * - 两端都改或都没改时以本地顺序为主，再追加只有远端新增的 ID；
- * - 若采用远端顺序，则追加只有本地新增的 ID。
+ * - 既有歌曲：只有一端改变顺序时采用改变端顺序；两端都改时以本地顺序为主。
+ * - 新增歌曲：按各自所在端列表中的插入位置合并（插在头部的新歌保持在头部，插在尾部的新歌保持在尾部），
+ *   不会再把另一端新增的歌曲统一追加到列表末尾。
+ * - preferLocalOrder：用于「试听列表」等按播放时间排序的列表，发生既有顺序冲突时保留本地顺序，
+ *   避免旧版同步写入的错误尾部顺序反向覆盖本地最新在前的顺序。
  */
-const mergeIdOrder = (baseIds: string[], localIds: string[], remoteIds: string[], surviving: Set<string>): string[] => {
+const mergeIdOrder = (
+  baseIds: string[],
+  localIds: string[],
+  remoteIds: string[],
+  surviving: Set<string>,
+  preferLocalOrder = false,
+): string[] => {
   const baseOrder = baseIds.filter(id => surviving.has(id))
   const localOrder = localIds.filter(id => surviving.has(id))
   const remoteOrder = remoteIds.filter(id => surviving.has(id))
@@ -164,29 +172,57 @@ const mergeIdOrder = (baseIds: string[], localIds: string[], remoteIds: string[]
   const localOrderChanged = !sameOrder(localCommon, baseOrder)
   const remoteOrderChanged = !sameOrder(remoteCommon, baseOrder)
 
-  let primary: string[]
-  let secondary: string[]
-  if (localOrderChanged && !remoteOrderChanged) {
-    primary = localOrder
-    secondary = remoteOrder
+  let coreOrder: string[]
+  if (preferLocalOrder) {
+    coreOrder = localCommon
+  } else if (localOrderChanged && !remoteOrderChanged) {
+    coreOrder = localCommon
   } else if (remoteOrderChanged && !localOrderChanged) {
-    primary = remoteOrder
-    secondary = localOrder
+    coreOrder = remoteCommon
   } else {
-    primary = localOrder
-    secondary = remoteOrder
+    coreOrder = localCommon
   }
 
-  const result: string[] = []
-  const seen = new Set<string>()
-  for (const id of primary) {
-    if (!surviving.has(id) || seen.has(id)) continue
-    seen.add(id)
+  const headItems: string[] = []
+  const afterAnchor = new Map<string, string[]>()
+  const placed = new Set<string>()
+  const collectAddedItems = (order: string[]) => {
+    let lastAnchor: string | null = null
+    for (const id of order) {
+      if (baseSet.has(id)) {
+        lastAnchor = id
+        continue
+      }
+      if (placed.has(id)) continue
+      placed.add(id)
+      if (lastAnchor == null) {
+        headItems.push(id)
+      } else {
+        const items = afterAnchor.get(lastAnchor) ?? []
+        items.push(id)
+        afterAnchor.set(lastAnchor, items)
+      }
+    }
+  }
+  // 本地新增优先排列，再排列远端新增；两端新增在头部/尾部的相对位置都会保留
+  collectAddedItems(localOrder)
+  collectAddedItems(remoteOrder)
+
+  const result: string[] = [...headItems]
+  for (const id of coreOrder) {
+    result.push(id)
+    const items = afterAnchor.get(id)
+    if (items) result.push(...items)
+  }
+  for (const id of result) placed.add(id)
+  for (const id of remoteOrder) {
+    if (!surviving.has(id) || placed.has(id)) continue
+    placed.add(id)
     result.push(id)
   }
-  for (const id of secondary) {
-    if (!surviving.has(id) || seen.has(id)) continue
-    seen.add(id)
+  for (const id of localOrder) {
+    if (!surviving.has(id) || placed.has(id)) continue
+    placed.add(id)
     result.push(id)
   }
   return result
@@ -196,6 +232,7 @@ export const mergeMusicList = (
   baseList: SyncMusicInfo[],
   localList: SyncMusicInfo[],
   remoteList: SyncMusicInfo[],
+  preferLocalOrder = false,
 ): SyncMusicInfo[] => {
   const base = toOrderedMusicMap(baseList)
   const local = toOrderedMusicMap(localList)
@@ -205,7 +242,7 @@ export const mergeMusicList = (
   for (const id of allIds) {
     if (shouldItemExist(local.map.has(id), remote.map.has(id), base.map.has(id))) surviving.add(id)
   }
-  const order = mergeIdOrder(base.ids, local.ids, remote.ids, surviving)
+  const order = mergeIdOrder(base.ids, local.ids, remote.ids, surviving, preferLocalOrder)
   const result: SyncMusicInfo[] = []
   for (const id of order) {
     const picked = pickChangedItem(base.map.get(id), local.map.get(id), remote.map.get(id))
@@ -292,7 +329,7 @@ export const mergeListsThreeWay = (
   }
 
   return {
-    defaultList: mergeMusicList(base.defaultList, local.defaultList, remote.defaultList),
+    defaultList: mergeMusicList(base.defaultList, local.defaultList, remote.defaultList, true),
     loveList: mergeMusicList(base.loveList, local.loveList, remote.loveList),
     tempList: mergeMusicList(base.tempList, local.tempList, remote.tempList),
     userList,

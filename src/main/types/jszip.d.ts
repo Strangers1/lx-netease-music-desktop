@@ -11,11 +11,12 @@ declare module 'jszip' {
     compressionOptions?: {
       level?: number
     }
+    streamFiles?: boolean
   }
 
   interface JSZip {
     files: Record<string, JSZipObject>
-    file: (path: string, data?: Buffer | string) => JSZipObject | JSZip | null
+    file: (path: string, data?: Buffer | string, options?: { createFolders?: boolean }) => JSZipObject | JSZip | null
     generateAsync: (options: JSZipGenerateOptions) => Promise<Buffer>
   }
 

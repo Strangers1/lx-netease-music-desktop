@@ -79,6 +79,8 @@ const ensureDirectoryExists = async(dirPath: string) => {
 }
 
 export const uploadFile = async(path: string, content: string | Buffer, contentType = 'application/json; charset=utf-8') => {
+  const isEmpty = typeof content === 'string' ? content.trim().length === 0 : content.length === 0
+  if (isEmpty) throw new Error(`拒绝上传空文件: ${path}`)
   const dirPath = path.substring(0, path.lastIndexOf('/'))
   await ensureDirectoryExists(dirPath)
   const res = await requestWebdav(path, 'PUT', {

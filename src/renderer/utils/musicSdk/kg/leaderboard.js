@@ -196,7 +196,7 @@ export default {
     let total = body.data.total
     let limit = 100
     let listData = this.filterData(body.data.info)
-    await patchKgQualityList(listData, 100)
+    await patchKgQualityList(listData)
     // console.log(listData)
     return {
       total,

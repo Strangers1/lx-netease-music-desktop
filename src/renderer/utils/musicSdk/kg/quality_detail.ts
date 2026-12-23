@@ -110,7 +110,7 @@ export const getBatchQualityList = async(hashList: string[]): Promise<Record<str
 /**
  * 把音质详情合并进列表项（搜索、歌单、榜单、专辑共用）
  */
-export const patchKgQualityList = async(list: any[], maxCount = 100): Promise<void> => {
+export const patchKgQualityList = async(list: any[], maxCount = 1000): Promise<void> => {
   if (!Array.isArray(list) || !list.length) return
   const targets: Array<{ item: any, hash: string }> = []
   const hashList: string[] = []
@@ -118,6 +118,8 @@ export const patchKgQualityList = async(list: any[], maxCount = 100): Promise<vo
     if (!item) continue
     if (!item._types) item._types = {}
     if (!Array.isArray(item.types)) item.types = []
+    // 已有 master 或 atmos_plus 时无需再请求详情接口
+    if (item._types.master || item._types.atmos_plus) continue
     const hash = item._types?.hires?.hash ?? item._types?.flac24bit?.hash ?? item._types?.flac?.hash ?? item.hash
     if (!hash) continue
     hashList.push(hash)

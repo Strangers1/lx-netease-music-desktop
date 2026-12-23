@@ -2,6 +2,7 @@ import { ref, watch, computed, onBeforeUnmount } from '@common/utils/vueTools'
 import { playMusicInfo, playInfo } from '@renderer/store/player/state'
 import { getListMusics } from '@renderer/store/list/action'
 import { appSetting } from '@renderer/store/setting'
+import { enrichListQuality } from '@renderer/utils/listQuality'
 
 
 export default ({ props, onLoadedList }) => {
@@ -19,6 +20,7 @@ export default ({ props, onLoadedList }) => {
       list.value = [...l]
       if (id != props.listId) return
       onLoadedList()
+      enrichListQuality(id, l).catch(() => {})
     })
   }, {
     immediate: true,

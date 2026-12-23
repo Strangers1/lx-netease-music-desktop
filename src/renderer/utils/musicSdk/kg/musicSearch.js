@@ -99,7 +99,7 @@ export default {
       this.total = result.data.total
       this.page = page
       this.allPage = Math.ceil(this.total / limit)
-      await patchKgQualityList(list, 30)
+      await patchKgQualityList(list, 100)
 
       return Promise.resolve({
         list,

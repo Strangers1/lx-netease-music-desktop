@@ -105,7 +105,7 @@ export const filterMusicInfoList = (rawList) => {
 
 export const getMusicInfos = async(hashs) => {
   const list = filterMusicInfoList(await Promise.all(createGetMusicInfosTask(hashs)).then(data => data.flat()))
-  await patchKgQualityList(list, 100)
+  await patchKgQualityList(list)
   return list
 }
 

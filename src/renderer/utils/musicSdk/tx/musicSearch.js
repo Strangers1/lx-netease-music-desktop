@@ -1,6 +1,7 @@
 import { formatPlayTime, sizeFormate } from '../../index'
 import { formatSingerName } from '../utils'
 import { signRequest } from './utils'
+import { patchTxQualityList } from './quality_detail'
 
 export default {
   limit: 50,
@@ -223,8 +224,9 @@ export default {
   search(str, page = 1, limit) {
     if (limit == null) limit = this.limit
     // http://newlyric.kuwo.cn/newlyric.lrc?62355680
-    return this.musicSearch(str, page, limit).then(({ body, meta }) => {
+    return this.musicSearch(str, page, limit).then(async({ body, meta }) => {
       let list = this.handleResult(body.item_song)
+      await patchTxQualityList(list)
 
       this.total = meta.estimate_sum
       this.page = page

@@ -106,3 +106,53 @@ export const getBatchMusicQualityInfo = async(rawList: any[]): Promise<Record<st
   for (const map of maps) Object.assign(result, map)
   return result
 }
+
+const TX_QUALITY_RANK: LX.Quality[] = ['master', 'atmos_plus', 'atmos', 'hires', 'flac', '320k', '128k']
+
+const mergeTxQualityDetail = (item: any, detail: QualityDetailResult) => {
+  if (!detail?.types?.length) return false
+  if (!item._types) item._types = {}
+  if (!Array.isArray(item.types)) item.types = []
+  let changed = false
+  for (const quality of detail.types) {
+    if (!item._types[quality.type]) {
+      item._types[quality.type] = detail._types[quality.type] ?? { size: quality.size ?? null }
+      changed = true
+    }
+  }
+  if (!changed) return false
+  const existingTypes = new Map<string, any>()
+  for (const type of item.types) {
+    if (type?.type) existingTypes.set(type.type, type)
+  }
+  const types: any[] = []
+  for (const type of TX_QUALITY_RANK) {
+    const quality = item._types[type]
+    if (!quality) continue
+    types.push(existingTypes.get(type) ?? { type, size: quality.size ?? null })
+  }
+  item.types = types
+  return true
+}
+
+/**
+ * 为搜索、歌手、榜单等列表项补齐 QQ 音乐 master / atmos 等音质档位。
+ * 部分列表接口不返回 file.size_new，只能通过 CgiGetTrackInfo 批量获取。
+ */
+export const patchTxQualityList = async(list: any[], maxCount = 1000): Promise<any[]> => {
+  if (!Array.isArray(list) || !list.length) return list
+  const targets = list.filter(item => item?.songId != null && !item?._types?.master && !item?._types?.atmos_plus).slice(0, maxCount)
+  if (!targets.length) return list
+
+  try {
+    const qualityMap = await getBatchMusicQualityInfo(targets.map(item => ({ id: item.songId })))
+    for (const item of targets) {
+      const detail = qualityMap[String(item.songId)]
+      if (!detail?.types?.length) continue
+      mergeTxQualityDetail(item, detail)
+    }
+  } catch (err) {
+    console.warn('tx list patch quality failed', err)
+  }
+  return list
+}

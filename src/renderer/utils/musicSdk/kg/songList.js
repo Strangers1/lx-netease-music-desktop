@@ -324,7 +324,7 @@ export default {
             .map(item => ({ hash: item.hash })),
         ))
         .then(([...datas]) => datas.flat()))
-    await patchKgQualityList(result, 100)
+    await patchKgQualityList(result)
     return result
   },
 

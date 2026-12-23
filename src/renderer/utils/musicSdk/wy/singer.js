@@ -2,6 +2,7 @@ import { httpFetch } from '../../request'
 import { weapi } from './utils/crypto'
 import { formatPlayTime, sizeFormate } from '../../index'
 import { formatSingerName } from '../utils'
+import { patchWyQualityList } from './quality_detail'
 
 const headers = referer => ({
   'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36',
@@ -66,10 +67,11 @@ export default {
         limit,
         offset: limit * page,
       }),
-    }).promise.then(({ body, statusCode }) => {
+    }).promise.then(async({ body, statusCode }) => {
       if (statusCode !== 200 || !body?.songs || body.code != 200) throw new Error('get singer song list faild.')
 
       const list = this.filterSongList(body.songs)
+      await patchWyQualityList(list)
       return {
         list,
         limit,

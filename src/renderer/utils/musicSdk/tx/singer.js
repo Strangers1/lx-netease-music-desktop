@@ -2,6 +2,7 @@ import { httpFetch } from '../../request'
 
 import { formatPlayTime, sizeFormate } from '../../index'
 import { formatSingerName } from '../utils'
+import { patchTxQualityList } from './quality_detail'
 
 export const filterMusicInfoItem = item => {
   const types = []
@@ -232,10 +233,11 @@ export default {
           num: limit,
         },
       },
-    }).then(body => {
+    }).then(async body => {
       if (body.req.code != 0) throw new Error('get singer song list faild.')
 
       const list = this.filterSongList(body.req.data.songList)
+      await patchTxQualityList(list)
       return {
         source: 'tx',
         list,
@@ -261,7 +263,7 @@ export default {
     })
   },
   filterSongList(raw) {
-    raw.map(item => {
+    return raw.map(item => {
       return filterMusicInfoItem(item.songInfo)
     })
   },

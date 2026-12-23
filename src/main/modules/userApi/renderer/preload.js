@@ -25,13 +25,15 @@ const eventNames = Object.values(EVENT_NAMES)
 const events = {
   request: null,
 }
-const allSources = ['kw', 'kg', 'tx', 'wy', 'mg', 'local']
+const allSources = ['kw', 'kg', 'tx', 'wy', 'mg', 'qs', 'git', 'local']
 const supportQualitys = {
-  kw: ['128k', '320k', 'flac', 'flac24bit'],
-  kg: ['128k', '320k', 'flac', 'flac24bit'],
-  tx: ['128k', '320k', 'flac', 'flac24bit'],
-  wy: ['128k', '320k', 'flac', 'flac24bit'],
-  mg: ['128k', '320k', 'flac', 'flac24bit'],
+  kw: ['128k', '320k', 'flac', 'hires', 'atmos', 'atmos_plus', 'master', 'flac24bit'],
+  kg: ['128k', '320k', 'flac', 'hires', 'atmos', 'master', 'flac24bit'],
+  tx: ['128k', '320k', 'flac', 'hires', 'atmos', 'atmos_plus', 'master', 'flac24bit'],
+  wy: ['128k', '320k', 'flac', 'hires', 'atmos', 'master', 'flac24bit'],
+  mg: ['128k', '320k', 'flac', 'hires', 'flac24bit'],
+  qs: ['128k', '320k', 'flac', 'flac24bit', 'hires', 'master'],
+  git: ['128k', '320k', 'flac'],
   local: [],
 }
 const supportActions = {
@@ -40,6 +42,8 @@ const supportActions = {
   tx: ['musicUrl'],
   wy: ['musicUrl'],
   mg: ['musicUrl'],
+  qs: ['musicUrl'],
+  git: ['musicUrl'],
   xm: ['musicUrl'],
   local: ['musicUrl', 'lyric', 'pic'],
 }
@@ -74,17 +78,64 @@ const handleRequest = (context, { requestKey, data }) => {
         requestKey,
       }
       switch (data.action) {
-        case 'musicUrl':
-          if (typeof response != 'string' || response.length > 2048 || !/^https?:/.test(response)) throw new Error('failed')
+        case 'musicUrl': {
+          const payload = typeof response == 'string'
+            ? { url: response }
+            : response && typeof response == 'object'
+              ? response
+              : null
+          // 兼容把结果包在 data 里的插件：{ data: { url, ekey } }
+          const nested = payload &&
+            payload.data &&
+            typeof payload.data == 'object' &&
+            typeof payload.data.url == 'string'
+            ? payload.data
+            : null
+          const musicUrl = nested || payload
+          if (!musicUrl || typeof musicUrl.url != 'string' || musicUrl.url.length > 2048 || !/^https?:/.test(musicUrl.url)) throw new Error('failed')
+          const quality = typeof musicUrl.quality == 'string'
+            ? musicUrl.quality
+            : typeof musicUrl.type == 'string'
+              ? musicUrl.type
+              : null
+          // mflac / mgg 等加密音频需要插件返回的 ekey 才能解密，原样透传给客户端
+          const pickEkey = (...sources) => {
+            for (const source of sources) {
+              if (!source || typeof source != 'object') continue
+              const value = source.ekey || source.eKey
+              if (typeof value == 'string' && value.length >= 32) return value
+            }
+            return null
+          }
+          const ekey = pickEkey(musicUrl, payload, musicUrl.extra, payload && payload.extra) || null
+          const pickStr = (key, ...sources) => {
+            for (const source of sources) {
+              if (!source || typeof source != 'object') continue
+              const value = source[key]
+              if (typeof value == 'string' && value.trim()) return value.trim()
+            }
+            return null
+          }
+          const pickSpadeA = (...sources) => pickStr('spade_a', ...sources) || pickStr('spadeA', ...sources)
+          const candidates = [musicUrl, payload, musicUrl.extra, payload && payload.extra]
+          const spadeA = pickSpadeA(...candidates)
+          const kid = pickStr('kid', ...candidates)
+          const formatSource = [musicUrl, payload].find(item => item && typeof item.format == 'string' && item.format)
           sendData.result = {
             source: data.source,
             action: data.action,
             data: {
               type: data.info.type,
-              url: response,
+              url: musicUrl.url,
+              ...(ekey ? { ekey } : {}),
+              ...(spadeA ? { spade_a: spadeA } : {}),
+              ...(kid ? { kid } : {}),
+              ...(formatSource ? { format: formatSource.format } : {}),
+              ...(quality ? { extra: { quality } } : {}),
             },
           }
           break
+        }
         case 'lyric':
           sendData.result = {
             source: data.source,
@@ -148,10 +199,13 @@ const handleInit = (context, info) => {
       if (!userSource || userSource.type !== 'music') continue
       const qualitys = supportQualitys[source]
       const actions = supportActions[source]
+      if (!qualitys || !actions) continue
+      const userQualitys = Array.isArray(userSource.qualitys) ? userSource.qualitys : []
+      const userActions = Array.isArray(userSource.actions) ? userSource.actions : []
       sourceInfo.sources[source] = {
         type: 'music',
-        actions: actions.filter(a => userSource.actions.includes(a)),
-        qualitys: qualitys.filter(q => userSource.qualitys.includes(q)),
+        actions: actions.filter(a => userActions.includes(a)),
+        qualitys: qualitys.filter(q => userQualitys.includes(q)),
       }
     }
   } catch (error) {
@@ -169,7 +223,7 @@ const handleInit = (context, info) => {
 const handleShowUpdateAlert = (data, resolve, reject) => {
   if (!data || typeof data != 'object') return reject(new Error('parameter format error.'))
   if (!data.log || typeof data.log != 'string') return reject(new Error('log is required.'))
-  if (data.updateUrl && !/^https?:\/\/[^\s$.?#].[^\s]*$/.test(data.updateUrl) && data.updateUrl.length > 1024) delete data.updateUrl
+  if (data.updateUrl && (!/^https?:\/\/[^\s$.?#].[^\s]*$/.test(data.updateUrl) || data.updateUrl.length > 1024)) delete data.updateUrl
   if (data.log.length > 1024) data.log = data.log.substring(0, 1024) + '...'
   sendMessage(USER_API_RENDERER_EVENT_NAME.showUpdateAlert, {
     log: data.log,

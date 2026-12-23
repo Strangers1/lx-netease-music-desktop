@@ -1,0 +1,67 @@
+// 音质详情接口（参考 lx-x / Miquio fork 的 wy quality_detail）
+// https://music.163.com/api/song/music/detail/get
+// 该接口返回 l/m/h/sq/hr/jm/je 等档位字段，是获取「母带(jm)」「臻音(je)」和 Hi-Res(hr) 的途径
+import { httpFetch } from '../../request'
+import { sizeFormate } from '@common/utils/common'
+
+type QualityMap = Partial<Record<LX.Quality, { size: string | null, hash?: string }>>
+
+interface QualityDetailResult {
+  types: LX.Music.MusicQualityType[]
+  _types: QualityMap
+}
+
+const qualityMap: Array<[string, LX.Quality]> = [
+  ['l', '128k'],
+  ['m', '128k'],
+  ['h', '320k'],
+  ['sq', 'flac'],
+  ['hr', 'hires'],
+  ['jm', 'master'],
+  ['je', 'atmos'],
+]
+
+const fetchQualityDetail = async(songId: string | number): Promise<QualityDetailResult> => {
+  const requestObj = httpFetch(`https://music.163.com/api/song/music/detail/get?songId=${songId}`, {
+    method: 'get',
+    headers: {
+      'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/60.0.3112.90 Safari/537.36',
+      Referer: 'https://music.163.com/',
+    },
+  } as any) as any
+
+  return requestObj.promise.then(({ statusCode, body }: any) => {
+    if (statusCode != 200 || body?.code != 200) return Promise.reject(new Error('获取音质信息失败'))
+
+    const data = body.data || {}
+    const types: LX.Music.MusicQualityType[] = []
+    const _types: QualityMap = {}
+    for (const [field, type] of qualityMap) {
+      const size = data[field]?.size
+      if (size == null || type in _types) continue
+      const formatted = sizeFormate(size)
+      types.push({ type, size: formatted })
+      _types[type] = { size: formatted }
+    }
+
+    return { types, _types }
+  })
+}
+
+export const getQualityDetail = async(songInfo: any) => fetchQualityDetail(songInfo.songmid ?? songInfo.id)
+
+/**
+ * 批量获取音质详情，返回 { [songId]: { types, _types } }
+ */
+export const getBatchQualityList = async(songIds: Array<string | number>) => {
+  const ids = (songIds || []).filter(id => id != null)
+  if (!ids.length) return {} as Record<string, QualityDetailResult>
+
+  const results = await Promise.all(ids.map(async id => fetchQualityDetail(id).catch(() => null)))
+  const map: Record<string, QualityDetailResult> = {}
+  ids.forEach((id, index) => {
+    const result = results[index]
+    if (result) map[String(id)] = result
+  })
+  return map
+}

@@ -1,5 +1,7 @@
 // 业务工具方法
 
+import { ensureQualityAliases } from './quality'
+
 export const toNewMusicInfo = (oldMusicInfo: any): LX.Music.MusicInfo => {
   const meta: Record<string, any> = {
     songId: oldMusicInfo.songmid, // 歌曲ID，local为文件路径
@@ -63,7 +65,7 @@ export const toNewMusicInfo = (oldMusicInfo: any): LX.Music.MusicInfo => {
     }
   }
 
-  return newInfo
+  return ensureQualityAliases(newInfo as LX.Music.MusicInfo)
 }
 
 export const toOldMusicInfo = (minfo: LX.Music.MusicInfo) => {
@@ -130,7 +132,7 @@ export const fixNewMusicInfoQuality = (musicInfo: LX.Music.MusicInfo) => {
     })
   }
 
-  return musicInfo
+  return ensureQualityAliases(musicInfo)
 }
 
 export const filterMusicList = <T extends LX.Music.MusicInfo>(list: T[]): T[] => {

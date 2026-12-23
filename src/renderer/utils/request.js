@@ -105,23 +105,33 @@ const buildHttpPromose = (url, options) => {
  * @param {*} url
  * @param {*} options
  */
+// 失效连接导致的失败可以安全重试一次（GET 幂等；各音源接口同样无副作用）
+const RETRYABLE_CODES = ['ECONNRESET', 'EPIPE', 'ECONNABORTED']
+const isRetryableError = err =>
+  !!err && (RETRYABLE_CODES.includes(err.code) || /socket hang up|ECONNRESET/i.test(err.message ?? '')) &&
+  !/cancelRequest/i.test(err.message ?? '')
+
+const normalizeRequestError = err => {
+  if (isRetryableError(err)) return new Error(requestMsg.unachievable)
+  switch (err.code) {
+    case 'ETIMEDOUT':
+    case 'ESOCKETTIMEDOUT':
+      return new Error(requestMsg.timeout)
+    case 'ENOTFOUND':
+      return new Error(requestMsg.notConnectNetwork)
+    default:
+      return err
+  }
+}
+
 export const httpFetch = (url, options = { method: 'get' }) => {
   const requestObj = buildHttpPromose(url, options)
   requestObj.promise = requestObj.promise.catch(err => {
-    // console.log('出错', err)
-    if (err.message === 'socket hang up') {
-      // window.globalObj.apiSource = 'temp'
-      return Promise.reject(new Error(requestMsg.unachievable))
+    if (isRetryableError(err)) {
+      // 连接被复用后已失效 / 被对端重置：重试一次，仍失败才对外报「接口无法访问」
+      return buildHttpPromose(url, options).promise.catch(retryErr => Promise.reject(normalizeRequestError(retryErr)))
     }
-    switch (err.code) {
-      case 'ETIMEDOUT':
-      case 'ESOCKETTIMEDOUT':
-        return Promise.reject(new Error(requestMsg.timeout))
-      case 'ENOTFOUND':
-        return Promise.reject(new Error(requestMsg.notConnectNetwork))
-      default:
-        return Promise.reject(err)
-    }
+    return Promise.reject(normalizeRequestError(err))
   })
   return requestObj
 }

@@ -10,6 +10,7 @@ interface ListsSyncFile {
   version?: string
   lastModified: number
   data: LX.List.ListDataFull
+  playStats?: any[]
   playHistory?: any[]
   downloadTasks?: SyncedDownloadTask[]
 }
@@ -77,6 +78,7 @@ const normalizeRemoteListsData = (remoteData: Partial<ListsSyncFile>): ListsSync
     userList: remoteData.data?.userList ?? [],
     tempList: remoteData.data?.tempList ?? [],
   },
+  playStats: Array.isArray(remoteData.playStats) ? remoteData.playStats : undefined,
   playHistory: Array.isArray(remoteData.playHistory) ? remoteData.playHistory : undefined,
   downloadTasks: Array.isArray(remoteData.downloadTasks) ? normalizeDownloadTasksForSync(remoteData.downloadTasks) : undefined,
 })
@@ -373,11 +375,20 @@ const resolveListDataByMode = (mode: LX.Sync.List.SyncMode, localData: LX.List.L
 }
 
 const readRemoteLists = async(path = getRemoteListsFilePath()) => {
-  const remoteListsContent = await webdav.downloadFile(path)
-  return remoteListsContent == null ? null : normalizeRemoteListsData(JSON.parse(remoteListsContent))
+  let remoteListsContent = await webdav.downloadFile(path)
+  // 兼容移动端旧版使用的 lists.json 别名
+  if (remoteListsContent == null && path.endsWith('/playlists.json')) {
+    remoteListsContent = await webdav.downloadFile(path.replace(/\/playlists\.json$/, '/lists.json'))
+  }
+  if (remoteListsContent == null) return null
+  const parsed = JSON.parse(remoteListsContent)
+  if (!parsed || typeof parsed !== 'object' || !parsed.data || typeof parsed.data !== 'object') {
+    throw new Error('云端歌单文件格式无效')
+  }
+  return normalizeRemoteListsData(parsed)
 }
 
-const uploadLists = async(path: string, listsData: LX.List.ListDataFull, remoteExtraData?: Pick<ListsSyncFile, 'playHistory' | 'downloadTasks'>) => {
+const uploadLists = async(path: string, listsData: LX.List.ListDataFull, remoteExtraData?: Pick<ListsSyncFile, 'playHistory' | 'playStats' | 'downloadTasks'>) => {
   const timestamp = Date.now()
   const localDownloadTasks = await getLocalDownloadTasksForSync()
   const remoteDownloadTasks = downloadTasksChanged ? undefined : remoteExtraData?.downloadTasks
@@ -387,7 +398,9 @@ const uploadLists = async(path: string, listsData: LX.List.ListDataFull, remoteE
     data: listsData,
     downloadTasks: mergeDownloadTasks(localDownloadTasks, remoteDownloadTasks),
   }
+  // 保留移动端写入的播放统计/历史，避免桌面端上传时丢失
   if (remoteExtraData?.playHistory) dataObject.playHistory = remoteExtraData.playHistory
+  if (remoteExtraData?.playStats) dataObject.playStats = remoteExtraData.playStats
   await webdav.uploadFile(path, JSON.stringify(dataObject))
   global.lx.event_app.update_config({ 'sync.webdav.lastSyncTimeLists': timestamp })
   return timestamp

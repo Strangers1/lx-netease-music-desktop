@@ -14,7 +14,7 @@ import { getMusicUrl, getPicUrl, getLyricInfo, isNeteaseCookieMusicUrl } from '@
 import { appSetting } from '../setting'
 import { qualityList } from '..'
 import { proxyCallback } from '@renderer/worker/utils'
-import { arrPush, arrUnshift, joinPath } from '@renderer/utils'
+import { arrPush, arrUnshift, joinPath, checkPath } from '@renderer/utils'
 import { DOWNLOAD_STATUS } from '@common/constants'
 import { proxy } from '../index'
 import { buildSavePath } from './utils'
@@ -463,6 +463,20 @@ const filterTask = (list: LX.Download.ListItem[]) => {
   })
 }
 /**
+ * 重置任务，以便重新下载（例如文件被手动删除）
+ */
+const resetTaskForRedownload = (task: LX.Download.ListItem) => {
+  task.downloaded = 0
+  task.total = 0
+  task.progress = 0
+  task.speed = ''
+  task.writeQueue = 0
+  task.isComplate = false
+  task.metadata.url = null
+  setStatus(task, DOWNLOAD_STATUS.WAITING)
+}
+
+/**
  * 创建下载任务
  * @param list 要下载的歌曲
  * @param quality 下载音质
@@ -472,22 +486,40 @@ export const createDownloadTasks = async(list: LX.Music.MusicInfoOnline[], quali
     showToast('没有可添加的下载歌曲')
     return
   }
-  let tasks: LX.Download.ListItem[] = []
+  let allTasks: LX.Download.ListItem[] = []
   try {
     const safeList = list.map(musicInfo => cloneMusicInfoForDownload(musicInfo))
-    tasks = filterTask(await window.lx.worker.download.createDownloadTasks(safeList, quality,
+    allTasks = await window.lx.worker.download.createDownloadTasks(safeList, quality,
       appSetting['download.fileName'],
-      toRaw(qualityList.value), listId),
+      toRaw(qualityList.value), listId,
     )
   } catch (err: any) {
     console.log(err)
     showToast(`添加下载任务失败：${err?.message || '未知错误'}`)
     return
   }
-
+  const tasks = filterTask(allTasks)
   if (tasks.length) {
     await addTasks(tasks)
+  }
+
+  // 已完成但文件已被手动删除的任务：允许重新下载，而不是提示任务已存在
+  const existingTaskMap = new Map(downloadList.map(task => [task.id, task]))
+  const reDownloadTasks: LX.Download.ListItem[] = []
+  for (const task of allTasks) {
+    const existTask = existingTaskMap.get(task.id)
+    if (!existTask?.isComplate || tasks.includes(existTask)) continue
+    const filePath = joinPath(buildSavePath(existTask), existTask.metadata.fileName)
+    if (!await checkPath(filePath)) {
+      resetTaskForRedownload(existTask)
+      reDownloadTasks.push(existTask)
+    }
+  }
+
+  if (tasks.length) {
     showToast(`已添加 ${tasks.length} 个下载任务`)
+  } else if (reDownloadTasks.length) {
+    showToast(`已重新添加 ${reDownloadTasks.length} 个下载任务`)
   } else {
     showToast('下载任务已存在')
   }

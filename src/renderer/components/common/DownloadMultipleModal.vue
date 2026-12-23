@@ -2,16 +2,14 @@
   <material-modal :show="show" :bg-close="bgClose" :teleport="teleport" @close="handleClose">
     <main :class="$style.main">
       <h2>{{ $t('download__multiple_tip', { len: list.length }) }}<br>{{ $t('download__multiple_tip2') }}</h2>
-      <base-btn :class="$style.btn" @click="handleClick('128k')">{{ $t('download__normal') }} - 128K</base-btn>
-      <base-btn :class="$style.btn" @click="handleClick('320k')">{{ $t('download__high_quality') }} - 320K</base-btn>
-      <base-btn :class="$style.btn" @click="handleClick('flac')">{{ $t('download__lossless') }} - FLAC</base-btn>
-      <base-btn :class="$style.btn" @click="handleClick('flac24bit')">{{ $t('download__lossless') }} - FLAC Hires</base-btn>
+      <base-btn v-for="quality in qualitys" :key="quality" :class="$style.btn" @click="handleClick(quality)">{{ getTypeName(quality) }}</base-btn>
     </main>
   </material-modal>
 </template>
 
 <script>
 import { createDownloadTasks } from '@renderer/store/download/action'
+import { getQualityDisplayName } from '@renderer/utils/quality'
 
 export default {
   props: {
@@ -39,7 +37,15 @@ export default {
     },
   },
   emits: ['update:show', 'confirm'],
+  data() {
+    return {
+      qualitys: ['master', 'atmos_plus', 'atmos', 'hires', 'flac', '320k', '128k'],
+    }
+  },
   methods: {
+    getTypeName(quality) {
+      return getQualityDisplayName(quality)
+    },
     handleClick(quality) {
       void createDownloadTasks(this.list.filter(item => item.source != 'local'), quality, this.listId)
       this.handleClose()

@@ -116,6 +116,11 @@ declare global {
       'player.playQuality': LX.Quality
 
       /**
+       * 各音源单独的优先播放音质，未设置时跟随全局 player.playQuality
+       */
+      'player.playQualityBySource': Partial<Record<LX.OnlineSource, LX.Quality>>
+
+      /**
        * 是否显示任务栏进度条
        */
       'player.isShowTaskProgess': boolean

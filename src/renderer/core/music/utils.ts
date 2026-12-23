@@ -1,5 +1,6 @@
 import { qualityList } from '@renderer/store'
 import { QUALITYS } from '@common/constants'
+import { hasQuality, normalizeQualityName } from '@common/utils/quality'
 import { assertApiSupport } from '@renderer/store/utils'
 import musicSdk from '@renderer/utils/musicSdk'
 import {
@@ -219,21 +220,34 @@ export const getOnlineOtherSourcePicByLocal = async(musicInfo: LX.Music.MusicInf
   })
 }
 
-export const TRY_QUALITYS_LIST = ['flac24bit', 'flac', '320k'] as const
-type TryQualityType = typeof TRY_QUALITYS_LIST[number]
+export const TRY_QUALITYS_LIST = ['master', 'atmos_plus', 'atmos', 'hires', 'flac', '320k'] as const
+
+export const getPlayQualityBySource = (musicInfo: LX.Music.MusicInfoOnline): LX.Quality => {
+  const bySource = appSetting['player.playQualityBySource'] as Partial<Record<LX.OnlineSource, LX.Quality>> | undefined
+  return bySource?.[musicInfo.source] ?? appSetting['player.playQuality']
+}
+
+const resolveSupportedQuality = (source: LX.OnlineSource, quality: LX.Quality, list?: LX.Quality[] | null): LX.Quality | null => {
+  if (!list?.length) return quality
+  if (list.includes(quality)) return quality
+  const alias = quality == 'flac24bit' ? 'hires' : quality == 'hires' ? 'flac24bit' : null
+  if (alias && list.includes(alias)) return alias
+  return null
+}
+
 export const getPlayQuality = (highQuality: LX.Quality, musicInfo: LX.Music.MusicInfoOnline): LX.Quality => {
   let type: LX.Quality = '128k'
-  if (TRY_QUALITYS_LIST.includes(highQuality as TryQualityType)) {
-    let list = qualityList.value[musicInfo.source]
-    if (!list?.length && musicInfo.source == 'wy' && appSetting['common.wy_cookie'].trim()) {
-      list = [...QUALITYS]
+  const list = qualityList.value[musicInfo.source]
+  const rankIndex = QUALITYS.indexOf(normalizeQualityName(highQuality))
+  if (rankIndex > -1) {
+    for (const q of QUALITYS.slice(rankIndex)) {
+      if (!hasQuality(musicInfo.meta._qualitys, q)) continue
+      const actual = resolveSupportedQuality(musicInfo.source, q, list)
+      if (actual) {
+        type = actual
+        break
+      }
     }
-
-    let t = TRY_QUALITYS_LIST
-      .slice(TRY_QUALITYS_LIST.indexOf(highQuality as TryQualityType))
-      .find(q => musicInfo.meta._qualitys[q] && list?.includes(q))
-
-    if (t) type = t
   }
   return type
 }
@@ -259,8 +273,8 @@ export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggl
     if (retryedSource.includes(musicInfo.source)) continue
     retryedSource.push(musicInfo.source)
     if (!assertApiSupport(musicInfo.source)) continue
-    itemQuality = quality ?? getPlayQuality(appSetting['player.playQuality'], musicInfo)
-    if (!musicInfo.meta._qualitys[itemQuality]) continue
+    itemQuality = quality ?? getPlayQuality(getPlayQualityBySource(musicInfo), musicInfo)
+    if (!hasQuality(musicInfo.meta._qualitys, itemQuality)) continue
 
     console.log('try toggle to: ', musicInfo.source, musicInfo.name, musicInfo.singer, musicInfo.interval)
     onToggleSource(musicInfo)
@@ -279,8 +293,8 @@ export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggl
   }
   // retryedSource.includes(musicInfo.source)
   // eslint-disable-next-line @typescript-eslint/promise-function-async
-  return reqPromise.then(({ url, type }: { url: string, type: LX.Quality }) => {
-    return { musicInfo, url, quality: type, isFromCache: false }
+  return reqPromise.then((result: any) => {
+    return { ...result, musicInfo, url: result.url, quality: result.type ?? itemQuality, isFromCache: false }
     // eslint-disable-next-line @typescript-eslint/promise-function-async
   }).catch((err: any) => {
     if (err.message == requestMsg.tooManyRequests) throw err
@@ -306,7 +320,7 @@ export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSourc
 }> => {
   if (!await window.lx.apiInitPromise[0]) throw new Error('source init failed')
   // console.log(musicInfo.source)
-  const targetQuality = quality ?? getPlayQuality(appSetting['player.playQuality'], musicInfo)
+  const targetQuality = quality ?? getPlayQuality(getPlayQualityBySource(musicInfo), musicInfo)
 
   let reqPromise
   try {
@@ -314,8 +328,8 @@ export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSourc
   } catch (err: any) {
     reqPromise = Promise.reject(err)
   }
-  return reqPromise.then(({ url, type }: { url: string, type: LX.Quality }) => {
-    return { musicInfo, url, quality: type, isFromCache: false }
+  return reqPromise.then((result: any) => {
+    return { ...result, musicInfo, url: result.url, quality: result.type ?? targetQuality, isFromCache: false }
   }).catch(async(err: any) => {
     console.log(err)
     if (!allowToggleSource || err.message == requestMsg.tooManyRequests) throw err

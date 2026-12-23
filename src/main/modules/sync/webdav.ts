@@ -23,7 +23,7 @@ const createUrl = (path: string) => {
   return `${baseUrl.replace(/\/+$/, '')}/${normalizedPath}`
 }
 
-const requestWebdav = async(path: string, method: string, options: {
+const requestWebdavOnce = async(path: string, method: string, options: {
   body?: string
   headers?: Record<string, string>
 } = {}) => {
@@ -34,7 +34,22 @@ const requestWebdav = async(path: string, method: string, options: {
       ...getAuthHeader(),
       ...options.headers,
     },
+    headersTimeout: 30000,
+    bodyTimeout: 60000,
   })
+}
+
+// 与移动端保持一致：服务器返回 423 Locked 时按线性退避重试
+const requestWebdav = async(path: string, method: string, options: {
+  body?: string
+  headers?: Record<string, string>
+} = {}) => {
+  for (let attempt = 0; ; attempt++) {
+    const res = await requestWebdavOnce(path, method, options)
+    if (res.statusCode !== 423 || attempt >= 5) return res
+    await res.body.dump()
+    await new Promise(resolve => setTimeout(resolve, 1500 * (attempt + 1)))
+  }
 }
 
 const assertStatus = (statusCode: number, expected: number[], action: string) => {
@@ -58,7 +73,7 @@ const ensureDirectoryExists = async(dirPath: string) => {
   for (const segment of segments) {
     currentPath += `/${segment}`
     const res = await requestWebdav(currentPath, 'MKCOL')
-    if ([201, 405].includes(res.statusCode)) continue
+    if ([200, 201, 204, 405].includes(res.statusCode)) continue
     throw new Error(`创建目录 ${currentPath} 失败，服务器返回状态码 ${res.statusCode}`)
   }
 }

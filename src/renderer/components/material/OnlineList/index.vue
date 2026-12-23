@@ -37,9 +37,7 @@
                   <span class="select name" :class="$style.titleText" :aria-label="item.alias ? `${item.name} (${item.alias})` : item.name">
                     {{ item.name }}<span v-if="item.alias" :class="$style.alias">({{ item.alias }})</span>
                   </span>
-                  <span v-if="item.meta._qualitys.flac24bit" class="no-select badge badge-quality-hires">{{ $t('tag__lossless_24bit') }}</span>
-                  <span v-else-if="item.meta._qualitys.ape || item.meta._qualitys.flac || item.meta._qualitys.wav" class="no-select badge badge-quality-sq">{{ $t('tag__lossless') }}</span>
-                  <span v-else-if="item.meta._qualitys['320k']" class="no-select badge badge-quality-hq">{{ $t('tag__high_quality') }}</span>
+                  <span v-if="getQualityTag(item).quality" class="no-select badge" :class="getQualityTag(item).className">{{ getQualityTag(item).badge }}</span>
                   <span v-if="item.meta.fee === 1 || item.meta.fee === 4" class="no-select badge badge-vip">VIP</span>
                   <span v-if="item.source === 'wy' && item.meta.originCoverType === 2" class="no-select badge badge-cover">cover</span>
                   <span v-if="sourceTag" class="no-select badge badge-theme-tertiary">{{ item.source }}</span>
@@ -86,9 +84,7 @@
                   <span class="select name" :class="$style.titleText" :aria-label="item.alias ? `${item.name} (${item.alias})` : item.name">
                     {{ item.name }}<span v-if="item.alias" :class="$style.alias">({{ item.alias }})</span>
                   </span>
-                  <span v-if="item.meta._qualitys.flac24bit" class="no-select badge badge-quality-hires">{{ $t('tag__lossless_24bit') }}</span>
-                  <span v-else-if="item.meta._qualitys.ape || item.meta._qualitys.flac || item.meta._qualitys.wav" class="no-select badge badge-quality-sq">{{ $t('tag__lossless') }}</span>
-                  <span v-else-if="item.meta._qualitys['320k']" class="no-select badge badge-quality-hq">{{ $t('tag__high_quality') }}</span>
+                  <span v-if="getQualityTag(item).quality" class="no-select badge" :class="getQualityTag(item).className">{{ getQualityTag(item).badge }}</span>
                   <span v-if="item.meta.fee === 1 || item.meta.fee === 4" class="no-select badge badge-vip">VIP</span>
                   <span v-if="item.source === 'wy' && item.meta.originCoverType === 2" class="no-select badge badge-cover">cover</span>
                   <span v-if="sourceTag" class="no-select badge badge-theme-tertiary">{{ item.source }}</span>
@@ -149,6 +145,7 @@ import { playInfo, playMusicInfo } from '@renderer/store/player/state'
 import { wyLikedSongIds } from '@renderer/store/user/state'
 import { toggleWyLike } from '@renderer/store/user/action'
 import { showToast } from '@renderer/utils/showToast'
+import { getQualityTag } from '@renderer/utils/quality'
 export default {
   name: 'MaterialOnlineList',
   props: {
@@ -383,6 +380,7 @@ export default {
       wyLikedSongIds,
       handleWyLikeClick,
       getWyArtists,
+      getQualityTag,
       openWyArtist,
       openWyAlbum,
     }

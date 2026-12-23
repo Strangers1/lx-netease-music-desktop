@@ -8,7 +8,62 @@ export default {
   page: 0,
   allPage: 1,
   successCode: 0,
-  musicSearch(str, page, limit, retryNum = 0) {
+  async musicSearch(str, page, limit, retryNum = 0) {
+    try {
+      return await this.musicSearchMobile(str, page, limit, retryNum)
+    } catch (err) {
+      // 移动端接口被风控/改版拦截时退回 PC 搜索接口
+      console.log('tx mobile search failed, fallback to desktop:', err?.message ?? err)
+      return this.musicSearchDesktop(str, page, limit, 0)
+    }
+  },
+  getSearchId() {
+    let guid = ''
+    for (let i = 0; i < 32; i++) guid += Math.floor(Math.random() * 16).toString(16)
+    return guid.toUpperCase() + String(Math.floor(Math.random() * 100000)).padStart(5, '0')
+  },
+  musicSearchDesktop(str, page, limit, retryNum = 0) {
+    if (retryNum > 2) return Promise.reject(new Error('搜索失败'))
+    const searchRequest = signRequest({
+      comm: {
+        _channelid: '0',
+        _os_version: '6.2.9200-2',
+        ct: '19',
+        cv: '2151',
+        guid: '1F70E520B2EAA7D25E11760783C53CA9',
+        patch: '118',
+        psrf_access_token_expiresAt: 0,
+        psrf_qqaccess_token: '',
+        psrf_qqopenid: '',
+        psrf_qqunionid: '',
+        tmeAppID: 'qqmusic',
+        tmeLoginType: 0,
+        uin: '0',
+        wid: '7223299733393904640',
+      },
+      'music.search.SearchCgiService': {
+        module: 'music.search.SearchCgiService',
+        method: 'DoSearchForQQMusicDesktop',
+        param: {
+          grp: 1,
+          num_per_page: limit,
+          page_num: page,
+          query: str,
+          remoteplace: 'txt.newclient.top',
+          search_type: 0,
+          searchid: this.getSearchId(),
+        },
+      },
+    })
+    return searchRequest.then(({ body }) => {
+      const req = body?.['music.search.SearchCgiService'] ?? body?.req
+      if (!req || body.code != this.successCode || req.code != this.successCode) {
+        return this.musicSearchDesktop(str, page, limit, ++retryNum)
+      }
+      return req.data
+    })
+  },
+  musicSearchMobile(str, page, limit, retryNum = 0) {
     if (retryNum > 5) return Promise.reject(new Error('搜索失败'))
     const searchRequest = signRequest({
       comm: {
@@ -62,7 +117,7 @@ export default {
     return searchRequest.then(({ body }) => {
       // console.log(body)
       if (!body || !body.req || body.code != this.successCode || body.req.code != this.successCode) {
-        return this.musicSearch(str, page, limit, ++retryNum)
+        return this.musicSearchMobile(str, page, limit, ++retryNum)
       }
       return body.req.data
     })
@@ -114,6 +169,23 @@ export default {
         types.push({ type: 'flac24bit', size })
         _types.flac24bit = {
           size,
+        }
+      }
+      if (Array.isArray(file.size_new)) {
+        if (file.size_new[0]) {
+          let size = sizeFormate(file.size_new[0])
+          types.push({ type: 'master', size })
+          _types.master = { size }
+        }
+        if (file.size_new[1]) {
+          let size = sizeFormate(file.size_new[1])
+          types.push({ type: 'atmos', size })
+          _types.atmos = { size }
+        }
+        if (file.size_new[2]) {
+          let size = sizeFormate(file.size_new[2])
+          types.push({ type: 'atmos_plus', size })
+          _types.atmos_plus = { size }
         }
       }
       // types.reverse()

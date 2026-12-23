@@ -13,6 +13,12 @@
 import { qualityList } from '@renderer/store'
 import { createDownloadTasks } from '@renderer/store/download/action'
 import { appSetting } from '@renderer/store/setting'
+import musicSdk from '@renderer/utils/musicSdk'
+import { toOldMusicInfo } from '@common/utils/tools'
+import { getQualityDisplayName } from '@renderer/utils/quality'
+
+// 下载弹层展示的可选档位（从高到低）；实际下载时若不支持会自动降级
+const DOWNLOAD_QUALITYS = ['master', 'atmos_plus', 'atmos', 'hires', 'flac', '320k', '128k']
 
 export default {
   props: {
@@ -43,19 +49,60 @@ export default {
       qualityList,
     }
   },
+  data() {
+    return {
+      detailSizes: {},
+      detailFetched: false,
+    }
+  },
   computed: {
     info() {
       return this.musicInfo || {}
     },
     sourceQualityList() {
       if (!this.musicInfo) return []
-      return this.qualityList[this.musicInfo.source] || []
+      return this.qualityList?.[this.musicInfo.source] || []
     },
     qualitys() {
-      return this.info.meta?.qualitys?.filter(quality => this.checkSource(quality.type)) || []
+      const songQualitys = this.info.meta?._qualitys || {}
+      const supported = DOWNLOAD_QUALITYS.filter(quality => this.checkSource(quality))
+      return supported.map(quality => {
+        const alias = quality == 'hires' ? 'flac24bit' : quality == 'flac24bit' ? 'hires' : null
+        return {
+          type: quality,
+          size: songQualitys[quality]?.size || (alias && songQualitys[alias]?.size) || this.detailSizes[quality] || (alias && this.detailSizes[alias]) || '',
+        }
+      })
+    },
+  },
+  watch: {
+    show: {
+      immediate: false,
+      handler(show) {
+        if (show) void this.fetchQualityDetail()
+      },
     },
   },
   methods: {
+    async fetchQualityDetail() {
+      if (this.detailFetched) return
+      const musicInfo = this.musicInfo
+      const getQualityDetail = musicSdk[musicInfo?.source]?.getQualityDetail
+      if (!musicInfo || !getQualityDetail) return
+      this.detailFetched = true
+      try {
+        const { types } = await getQualityDetail(toOldMusicInfo(musicInfo))
+        const sizes = {}
+        for (const item of types ?? []) {
+          if (item.size) sizes[item.type] = item.size
+        }
+        this.detailSizes = sizes
+      } catch (err) {
+        // 补查失败不影响下载，只是不显示体积
+        this.detailFetched = false
+        console.debug('get download quality detail failed:', err)
+      }
+    },
     handleClick(quality) {
       void createDownloadTasks([this.musicInfo], quality, this.listId)
       this.handleClose()
@@ -64,23 +111,16 @@ export default {
       this.$emit('update:show', false)
     },
     getTypeName(quality) {
-      switch (quality) {
-        case 'flac24bit':
-          return this.$t('download__lossless') + ' FLAC Hires'
-        case 'flac':
-        case 'ape':
-        case 'wav':
-          return this.$t('download__lossless') + ' ' + quality.toUpperCase()
-        case '320k':
-          return this.$t('download__high_quality') + ' ' + quality.toUpperCase()
-        case '192k':
-        case '128k':
-          return this.$t('download__normal') + ' ' + quality.toUpperCase()
-      }
+      return getQualityDisplayName(quality)
     },
     checkSource(quality) {
+      // wy 带 cookie 时任何档位都可尝试（服务端会按账号权限返回实际可下载的档位）
       if (this.musicInfo?.source == 'wy' && appSetting['common.wy_cookie'].trim()) return true
-      return this.sourceQualityList.includes(quality)
+      const list = this.sourceQualityList
+      // 音源未声明支持列表时按全档位兜底，下载时会自动降级
+      if (!list.length) return true
+      const alias = quality == 'hires' ? 'flac24bit' : quality == 'flac24bit' ? 'hires' : null
+      return list.includes(quality) || (!!alias && list.includes(alias))
     },
   },
 }

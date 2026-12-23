@@ -1,6 +1,41 @@
 import { httpFetch } from '../../request'
 import { decodeName, formatPlayTime, sizeFormate } from '../../index'
 import { formatSingerName } from '../utils'
+import { getBatchQualityList } from './quality_detail'
+
+const MAX_QUALITY_PATCH = 30
+
+// 搜索接口只给到 flac24bit，master / atmos 需另查（失败不阻断搜索）
+const patchQualityList = async(list) => {
+  const hashList = []
+  const targets = []
+  for (const item of list) {
+    const hash = item._types?.flac24bit?.hash ?? item._types?.flac?.hash ?? item.hash
+    if (!hash) continue
+    hashList.push(hash)
+    targets.push(item)
+    if (hashList.length >= MAX_QUALITY_PATCH) break
+  }
+  if (!hashList.length) return
+  let qualityMap
+  try {
+    qualityMap = await getBatchQualityList(hashList)
+  } catch (err) {
+    console.warn('Get kg batch quality list failed', err)
+    return
+  }
+  for (const item of targets) {
+    const hash = item._types?.flac24bit?.hash ?? item._types?.flac?.hash ?? item.hash
+    const extra = qualityMap[hash]
+    if (!extra) continue
+    for (const type of extra.types) {
+      if (item._types[type.type]) continue
+      const detail = extra._types[type.type] || { size: type.size, hash: type.hash }
+      item._types[type.type] = detail
+      item.types.push({ ...type, ...(detail.hash ? { hash: detail.hash } : {}) })
+    }
+  }
+}
 
 
 export default {
@@ -86,7 +121,7 @@ export default {
     if (++retryNum > 3) return Promise.reject(new Error('try max num'))
     if (limit == null) limit = this.limit
     // http://newlyric.kuwo.cn/newlyric.lrc?62355680
-    return this.musicSearch(str, page, limit).then(result => {
+    return this.musicSearch(str, page, limit).then(async(result) => {
       if (!result || result.error_code !== 0) return this.search(str, page, limit, retryNum)
       let list = this.handleResult(result.data.lists)
 
@@ -95,6 +130,7 @@ export default {
       this.total = result.data.total
       this.page = page
       this.allPage = Math.ceil(this.total / limit)
+      await patchQualityList(list)
 
       return Promise.resolve({
         list,

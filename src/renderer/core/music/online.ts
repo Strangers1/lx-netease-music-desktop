@@ -68,7 +68,7 @@ export const getMusicUrl = async({ musicInfo, quality, isRefresh, allowToggleSou
 
   //   // return Promise.reject(new Error('该歌曲没有可播放的音频'))
   // }
-  const targetQuality = quality ?? getPlayQuality(appSetting['player.playQuality'], musicInfo)
+  const targetQuality = quality ?? getPlayQuality(appSetting['player.playQualityBySource']?.[musicInfo.source] || appSetting['player.playQuality'], musicInfo)
   const hasWyCookie = musicInfo.source == 'wy' && !!appSetting['common.wy_cookie'].trim()
   const cachedUrl = await getStoreMusicUrl(musicInfo, targetQuality)
   if (cachedUrl && !isRefresh && !hasWyCookie) return cachedUrl
@@ -83,7 +83,7 @@ export const getMusicUrl = async({ musicInfo, quality, isRefresh, allowToggleSou
   }
 
   if (hasWyCookie) {
-    const isHighQuality = targetQuality == 'flac' || targetQuality == 'flac24bit'
+    const isHighQuality = targetQuality == 'flac' || targetQuality == 'flac24bit' || targetQuality == 'hires' || targetQuality == 'master' || targetQuality == 'atmos' || targetQuality == 'atmos_plus'
     const isVipSong = musicInfo.meta.fee === 1 || musicInfo.meta.fee === 4
     const shouldPreferApi = wyVipType.value == 0 && (isHighQuality || isVipSong)
 

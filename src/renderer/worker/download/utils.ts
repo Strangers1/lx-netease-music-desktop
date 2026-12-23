@@ -1,5 +1,6 @@
 import { DOWNLOAD_STATUS, QUALITYS } from '@common/constants'
 import { filterFileName } from '@common/utils/common'
+import { hasQuality } from '@common/utils/quality'
 import { buildLyrics } from './lrcTool'
 import fs from 'fs'
 import { clipFileNameLength, clipNameLength, formatMusicName } from '@common/utils/tools'
@@ -37,6 +38,10 @@ export const getExt = (type: string): LX.Download.FileExt => {
       return 'ape'
     case 'flac':
     case 'flac24bit':
+    case 'hires':
+    case 'master':
+    case 'atmos':
+    case 'atmos_plus':
       return 'flac'
     case 'wav':
       return 'wav'
@@ -55,13 +60,21 @@ export const getExt = (type: string): LX.Download.FileExt => {
  * @param qualityList
  */
 export const getMusicType = (musicInfo: LX.Music.MusicInfoOnline, type: LX.Quality, qualityList: LX.QualityList): LX.Quality => {
-  let list = qualityList[musicInfo.source]
-  if (!list && musicInfo.source == 'wy') list = QUALITYS.filter(type => musicInfo.meta._qualitys[type])
-  if (!list?.length) return musicInfo.meta._qualitys[type] ? type : '128k'
-  if (!list.includes(type)) type = list[list.length - 1]
-  const rangeType = QUALITYS.slice(QUALITYS.indexOf(type))
-  for (const type of rangeType) {
-    if (musicInfo.meta._qualitys[type]) return type
+  const sourceList = qualityList[musicInfo.source]
+  // 音源未声明支持列表时按全档位兜底，仍然从请求档位向下逐级降级
+  const resolveSupported = (quality: LX.Quality): LX.Quality | null => {
+    if (!sourceList?.length) return quality
+    if (sourceList.includes(quality)) return quality
+    if (quality == 'hires' && sourceList.includes('flac24bit')) return 'flac24bit'
+    if (quality == 'flac24bit' && sourceList.includes('hires')) return 'hires'
+    return null
+  }
+  const normalizedType = type == 'flac24bit' ? 'hires' : type
+  const rangeType = QUALITYS.slice(Math.max(QUALITYS.indexOf(normalizedType), 0))
+  for (const q of rangeType) {
+    if (!hasQuality(musicInfo.meta._qualitys, q)) continue
+    const actual = resolveSupported(q)
+    if (actual) return actual
   }
   return '128k'
 }

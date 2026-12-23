@@ -620,7 +620,6 @@
   "setting__sync_webdav_frequency_daily": "每天",
   "setting__sync_webdav_frequency_weekly": "每周",
   "setting__sync_webdav_sync_lists": "歌单",
-  "setting__sync_webdav_sync_play_stats": "听歌统计",
   "setting__sync_webdav_sync_download_tasks": "下载记录",
   "setting__sync_webdav_sync_settings": "设置与自定义音源",
   "setting__sync_webdav_sync_themes": "主题",

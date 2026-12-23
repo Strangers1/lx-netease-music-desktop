@@ -97,12 +97,13 @@ export const setPic = (datas: {
  */
 
 
-export const getMusicUrl = async({ musicInfo, quality, isRefresh, allowToggleSource = true, onToggleSource = () => {} }: {
+export const getMusicUrl = async({ musicInfo, quality, isRefresh, allowToggleSource = true, onToggleSource = () => {}, onQuality }: {
   musicInfo: LX.Music.MusicInfoOnline
   quality?: LX.Quality
   isRefresh: boolean
   allowToggleSource?: boolean
   onToggleSource?: (musicInfo?: LX.Music.MusicInfoOnline) => void
+  onQuality?: (quality: LX.Quality) => void
 }): Promise<string> => {
   // if (!musicInfo._types[type]) {
   //   // 兼容旧版酷我源搜索列表过滤128k音质的bug
@@ -115,13 +116,17 @@ export const getMusicUrl = async({ musicInfo, quality, isRefresh, allowToggleSou
   const targetQuality = quality ?? getPlayQuality(preferredQuality, musicInfo)
   const hasWyCookie = musicInfo.source == 'wy' && !!appSetting['common.wy_cookie'].trim()
   const cachedUrl = await getStoreMusicUrl(musicInfo, targetQuality)
-  if (cachedUrl && !isRefresh && !hasWyCookie) return cachedUrl
+  if (cachedUrl && !isRefresh && !hasWyCookie) {
+    onQuality?.(targetQuality)
+    return cachedUrl
+  }
 
   const getOnlineUrl = async() => {
     return handleGetOnlineMusicUrl({ musicInfo, quality: targetQuality, onToggleSource, isRefresh, allowToggleSource })
-      .then(({ url, quality: targetQuality, musicInfo: targetMusicInfo, isFromCache }) => {
-        if (targetMusicInfo.id != musicInfo.id && !isFromCache) void saveMusicUrl(targetMusicInfo, targetQuality, url)
-        void saveMusicUrl(musicInfo, targetQuality, url)
+      .then(({ url, quality: resolvedQuality, musicInfo: targetMusicInfo, isFromCache }) => {
+        if (targetMusicInfo.id != musicInfo.id && !isFromCache) void saveMusicUrl(targetMusicInfo, resolvedQuality, url)
+        void saveMusicUrl(musicInfo, resolvedQuality, url)
+        onQuality?.(resolvedQuality)
         return url
       })
   }
@@ -138,6 +143,7 @@ export const getMusicUrl = async({ musicInfo, quality, isRefresh, allowToggleSou
       if (url) {
         markNeteaseCookieMusicUrl(url)
         void saveMusicUrl(musicInfo, targetQuality, url)
+        onQuality?.(targetQuality)
         return url
       }
     } catch (err) {

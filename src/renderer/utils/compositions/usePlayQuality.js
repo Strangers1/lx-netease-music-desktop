@@ -1,8 +1,8 @@
-import { computed, ref } from '@common/utils/vueTools'
+import { computed, ref, watch } from '@common/utils/vueTools'
 import { useI18n } from '@renderer/plugins/i18n'
 import { qualityList } from '@renderer/store'
 import { appSetting, updateSetting } from '@renderer/store/setting'
-import { isPlay, playInfo, playMusicInfo } from '@renderer/store/player/state'
+import { isPlay, playInfo, playMusicInfo, playedMusicQuality } from '@renderer/store/player/state'
 import { setAllStatus } from '@renderer/store/player/action'
 import { updateListMusics } from '@renderer/store/list/action'
 import { getMusicUrl } from '@renderer/core/music'
@@ -31,13 +31,14 @@ export const QUALITY_BADGE_CLASS = {
   '128k': 'badgeNormal',
 }
 
-// 当前歌曲的音质覆盖，仅在当前歌曲生效；换歌后回落到全局设置
-const qualityOverride = ref(null)
+// 当前歌曲实际播放资源的音质记录在 playedMusicQuality，仅切换成功后更新；
+// 换歌后旧记录不匹配 id，回落到全局/按源设置，与实际播放目标一致。
 const isSwitching = ref(false)
 // 音质详情懒取的版本号：拉取完成后自增，触发选项列表重算
 const qualityDetailVersion = ref(0)
 const qualityDetailFetching = new Set()
 const qualityDetailFetched = new Set()
+let settingQualityWatchInstalled = false
 
 const aliasOf = quality => quality == 'hires' ? 'flac24bit' : quality == 'flac24bit' ? 'hires' : null
 const isSameQuality = (a, b) => a == b || (!!a && aliasOf(a) == b)
@@ -59,8 +60,8 @@ export default () => {
   const currentQuality = computed(() => {
     const musicInfo = playMusicInfo.musicInfo
     if (!isSwitchable(musicInfo)) return ''
-    const override = qualityOverride.value
-    if (override && override.id == musicInfo.id) return override.quality
+    const played = playedMusicQuality.value
+    if (played && played.id == musicInfo.id) return played.quality
     return getPlayQuality(getPlayQualityBySource(musicInfo), musicInfo)
   })
 
@@ -129,42 +130,68 @@ export default () => {
   }
 
   const t = useI18n()
-  const switchQuality = async quality => {
+  const switchQuality = async(quality, { persistSetting = true } = {}) => {
     const musicInfo = playMusicInfo.musicInfo
     if (!isSwitchable(musicInfo) || isSwitching.value) return
     if (isSameQuality(quality, currentQuality.value)) return
 
     isSwitching.value = true
-    const prevOverride = qualityOverride.value
     const seekTime = getCurrentTime()
     const wasPlaying = isPlay.value
 
     try {
       setAllStatus(typeof t === 'function' ? t('player__loading') : '')
 
+      let resolvedQuality = quality
+      const onQuality = actualQuality => {
+        if (actualQuality) resolvedQuality = actualQuality
+      }
       // 先尝试命中缓存链接，未命中再强制刷新样式
-      let url = await getMusicUrl({ musicInfo, quality, isRefresh: false, allowToggleSource: false })
-      if (!url) url = await getMusicUrl({ musicInfo, quality, isRefresh: true, allowToggleSource: false })
+      let url = await getMusicUrl({ musicInfo, quality, isRefresh: false, allowToggleSource: false, onQuality })
+      if (!url) url = await getMusicUrl({ musicInfo, quality, isRefresh: true, allowToggleSource: false, onQuality })
       if (!url) throw new Error('empty url')
 
-      qualityOverride.value = { id: musicInfo.id, quality }
+      playedMusicQuality.value = { id: musicInfo.id, quality: resolvedQuality }
       setResource(url)
       if (seekTime > 0) setCurrentTime(seekTime)
       if (wasPlaying) setPlay()
 
-      updateSetting({ 'player.playQuality': quality })
-      // 同步音源优先音质，避免下次切歌又回到旧档位
-      const bySource = { ...(appSetting['player.playQualityBySource'] ?? {}) }
-      bySource[musicInfo.source] = quality
-      updateSetting({ 'player.playQualityBySource': bySource })
+      if (persistSetting) {
+        updateSetting({ 'player.playQuality': quality })
+        // 同步音源优先音质，避免下次切歌又回到旧档位
+        const bySource = { ...(appSetting['player.playQualityBySource'] ?? {}) }
+        bySource[musicInfo.source] = quality
+        updateSetting({ 'player.playQualityBySource': bySource })
+      }
     } catch (err) {
-      qualityOverride.value = prevOverride
+      // 切换失败时保持原来的播放资源与音质显示
       if (wasPlaying) setPlay()
       setAllStatus('')
       console.error('switch play quality failed', err)
     } finally {
       isSwitching.value = false
     }
+  }
+
+  // 设置页修改“优先播放的音质”或按音源音质时，正在播放的歌曲同步重新加载到新音质，
+  // 避免播放栏显示新档位但实际音频仍是旧档位。
+  if (!settingQualityWatchInstalled) {
+    settingQualityWatchInstalled = true
+    watch(
+      () => [appSetting['player.playQuality'], appSetting['player.playQualityBySource']],
+      () => {
+        const musicInfo = playMusicInfo.musicInfo
+        if (!isSwitchable(musicInfo) || window.lx.isPlayedStop) return
+        const played = playedMusicQuality.value
+        if (!played || played.id != musicInfo.id) return
+        const desiredQuality = getPlayQuality(getPlayQualityBySource(musicInfo), musicInfo)
+        if (isSameQuality(desiredQuality, played.quality)) return
+        switchQuality(desiredQuality, { persistSetting: false }).catch(err => {
+          console.error('sync play quality with setting failed', err)
+        })
+      },
+      { deep: true },
+    )
   }
 
   return {

@@ -6,6 +6,13 @@ import { WIN_MAIN_RENDERER_EVENT_NAME } from '@common/ipcNames'
 
 autoUpdater.logger = log
 autoUpdater.autoDownload = false
+// 固定使用本 fork 仓库的 Release，避免继续检查原仓库导致版本判断/下载失败
+autoUpdater.setFeedURL({
+  provider: 'github',
+  owner: 'Strangers1',
+  repo: 'lx-netease-music-desktop',
+  releaseType: 'release',
+})
 // autoUpdater.forceDevUpdateConfig = true
 // autoUpdater.autoDownload = false
 

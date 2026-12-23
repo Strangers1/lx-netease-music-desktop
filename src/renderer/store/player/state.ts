@@ -30,6 +30,12 @@ export const musicInfo = window.lxData.musicInfo = reactive<PlayerMusicInfo>({
 
 export const isPlay = ref(false)
 
+// 当前实际播放资源对应的音质（由播放流程和手动切换成功后写入）
+export const playedMusicQuality = ref<{
+  id: string
+  quality: LX.Quality
+} | null>(null)
+
 export const status = window.lxData.status = ref('')
 
 export const statusText = ref('')

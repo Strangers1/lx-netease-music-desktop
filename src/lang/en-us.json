@@ -620,7 +620,6 @@
   "setting__sync_webdav_frequency_daily": "Daily",
   "setting__sync_webdav_frequency_weekly": "Weekly",
   "setting__sync_webdav_sync_lists": "Playlists",
-  "setting__sync_webdav_sync_play_stats": "Play stats",
   "setting__sync_webdav_sync_download_tasks": "Download records",
   "setting__sync_webdav_sync_settings": "Settings and custom sources",
   "setting__sync_webdav_sync_themes": "Themes",

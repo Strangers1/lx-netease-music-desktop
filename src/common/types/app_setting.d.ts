@@ -702,7 +702,6 @@ declare global {
       'sync.webdav.autoSync': boolean
       'sync.webdav.autoSyncFrequency': 'realtime' | 'startup' | 'daily' | 'weekly'
       'sync.webdav.syncLists': boolean
-      'sync.webdav.syncPlayStats': boolean
       'sync.webdav.syncDownloadTasks': boolean
       'sync.webdav.syncSettings': boolean
       'sync.webdav.syncThemes': boolean

@@ -7,6 +7,7 @@ import { dateFormat } from '@common/utils/common'
 import { getApiDataForSync, getApiList, overwriteApiDataForSync } from '@main/modules/userApi'
 import { removeSelectModeListener, sendCloseSelectMode, sendEvent, sendSelectMode } from '@main/modules/winMain'
 import { getAllThemes, setAllThemes } from '@main/utils'
+import defaultSetting from '@common/defaultSetting'
 import log from './log'
 import * as webdav from './webdav'
 
@@ -46,7 +47,6 @@ interface SyncedDownloadTask {
 type UserApisSyncData = Awaited<ReturnType<typeof getApiDataForSync>>
 interface WebDAVSelection {
   lists: boolean
-  playStats: boolean
   downloadTasks: boolean
   settings: boolean
   themes: boolean
@@ -105,7 +105,6 @@ const getRemoteImagesFilePath = () => getRemotePath('images.zip')
 
 const getSelection = (): WebDAVSelection => ({
   lists: !!global.lx.appSetting['sync.webdav.syncLists'],
-  playStats: !!global.lx.appSetting['sync.webdav.syncPlayStats'],
   downloadTasks: !!global.lx.appSetting['sync.webdav.syncDownloadTasks'],
   settings: !!global.lx.appSetting['sync.webdav.syncSettings'],
   themes: !!global.lx.appSetting['sync.webdav.syncThemes'],
@@ -140,6 +139,32 @@ const filterSensitiveSettingsForSync = (settings: Partial<LX.AppSetting>) => {
   return nextSettings as unknown as Partial<LX.AppSetting>
 }
 
+const desktopSettingKeys = new Set(Object.keys(defaultSetting))
+
+// 仅应用桌面端真实存在的设置项，避免把移动端专有配置写入本地
+const filterDesktopSettings = (settings: Partial<LX.AppSetting>) => {
+  const filtered = filterSensitiveSettingsForSync(settings)
+  const nextSettings: Record<string, unknown> = {}
+  for (const [key, value] of Object.entries(filtered)) {
+    if (desktopSettingKeys.has(key)) nextSettings[key] = value
+  }
+  return nextSettings as unknown as Partial<LX.AppSetting>
+}
+
+// 上传设置时保留云端已有的移动端专有键，避免桌面端覆盖丢失手机端配置
+const mergeRemoteSettingsForUpload = async(localSettings: Partial<LX.AppSetting>) => {
+  let remoteSettings: Partial<LX.AppSetting> | null = null
+  try {
+    remoteSettings = await readRemoteSettingsData()
+  } catch (err: any) {
+    throw new Error(`读取云端设置失败，已取消上传以避免覆盖云端数据: ${err?.message ?? err}`)
+  }
+  const merged: Record<string, unknown> = { ...(remoteSettings ?? {}) }
+  const localFiltered = filterSensitiveSettingsForSync(localSettings)
+  for (const [key, value] of Object.entries(localFiltered)) merged[key] = value
+  return filterSensitiveSettingsForSync(merged as Partial<LX.AppSetting>)
+}
+
 const getLocalCookiesForSync = () => {
   const cookies: Record<string, unknown> = {}
   const settings = global.lx.appSetting as unknown as Record<string, unknown>
@@ -168,6 +193,7 @@ const getLocalListData = async(): Promise<LX.List.ListDataFull> => {
       name: list.name,
       source: list.source,
       sourceListId: list.sourceListId,
+      origin: list.source && list.sourceListId ? 'collected' : 'created',
       locationUpdateTime: list.locationUpdateTime,
       list: await global.lx.worker.dbService.getListMusics(list.id),
     })
@@ -451,12 +477,40 @@ const readRemoteLists = async(path = getRemoteListsFilePath()) => {
   return normalizeRemoteListsData(parsed)
 }
 
+const normalizeUserListOrigin = (listData: LX.List.ListDataFull): LX.List.ListDataFull => ({
+  defaultList: listData.defaultList,
+  loveList: listData.loveList,
+  tempList: listData.tempList,
+  userList: listData.userList.map(list => ({
+    ...list,
+    origin: list.origin ?? (list.source && list.sourceListId ? 'collected' : 'created'),
+  })),
+})
+
+// 桌面端上传歌单时与云端取并集，避免覆盖手机端新增/收藏的歌单及歌曲
+const mergeListsForUpload = (localData: LX.List.ListDataFull, remoteData?: LX.List.ListDataFull | null) => {
+  const normalizedLocal = normalizeUserListOrigin(localData)
+  if (!remoteData || !hasListData(remoteData)) return normalizedLocal
+  return normalizeUserListOrigin(mergeList(normalizedLocal, normalizeUserListOrigin(remoteData)))
+}
+
+const isSameListData = (a: LX.List.ListDataFull, b: LX.List.ListDataFull) => {
+  if (a === b) return true
+  return JSON.stringify(a) === JSON.stringify(b)
+}
+
+const syncMergedListsToLocal = async(mergedData: LX.List.ListDataFull, localData: LX.List.ListDataFull) => {
+  if (isSameListData(mergedData, localData)) return
+  await setLocalListData(mergedData)
+}
+
 const uploadLists = async(
   path: string,
   listsData: LX.List.ListDataFull,
   remoteExtraData?: Pick<ListsSyncFile, 'playHistory' | 'playStats' | 'downloadTasks'>,
 ): Promise<number | null> => {
-  if (!hasListData(listsData)) {
+  const normalizedLists = normalizeUserListOrigin(listsData)
+  if (!hasListData(normalizedLists)) {
     log.info('[WebDAV Sync] Local lists are empty, skip uploading playlists.json to avoid overwriting cloud data')
     return null
   }
@@ -465,7 +519,7 @@ const uploadLists = async(
   const dataObject: ListsSyncFile = {
     version: '2',
     lastModified: timestamp,
-    data: listsData,
+    data: normalizedLists,
   }
   if (selection.downloadTasks) {
     const localDownloadTasks = await getLocalDownloadTasksForSync()
@@ -483,7 +537,7 @@ const uploadLists = async(
 }
 
 const uploadSettings = async(path: string): Promise<number | null> => {
-  const settings = filterSensitiveSettingsForSync(global.lx.appSetting)
+  const settings = await mergeRemoteSettingsForUpload(global.lx.appSetting)
   if (!Object.keys(settings).length) {
     log.info('[WebDAV Sync] Local settings are empty, skip uploading settings.json')
     return null
@@ -805,7 +859,7 @@ const assertWebdavConfigured = () => {
 const applyRemoteSettings = async() => {
   const remoteSettings = await readRemoteSettingsData()
   if (remoteSettings && Object.keys(remoteSettings).length) {
-    global.lx.event_app.update_config(filterSensitiveSettingsForSync(remoteSettings))
+    global.lx.event_app.update_config(filterDesktopSettings(remoteSettings))
   }
 }
 
@@ -885,7 +939,9 @@ export const manualUploadLists = async() => {
     if (!hasListData(localData)) throw new Error('本地歌单为空，已取消上传以避免覆盖云端歌单')
     const remoteListsPath = getRemoteListsFilePath()
     const remoteData = await readRemoteLists(remoteListsPath)
-    await uploadLists(remoteListsPath, localData, remoteData ?? undefined)
+    const mergedData = mergeListsForUpload(localData, remoteData?.data)
+    await syncMergedListsToLocal(mergedData, localData)
+    await uploadLists(remoteListsPath, mergedData, remoteData ?? undefined)
     setListsChanged(false)
     setDownloadTasksChanged(false)
   } finally {
@@ -944,7 +1000,9 @@ const uploadSelectedBackup = async(): Promise<number | null> => {
                 : remoteData.downloadTasks,
             }
           : undefined
-        const uploaded = await uploadLists(getRemoteListsFilePath(), localLists, remoteExtraData)
+        const mergedLists = mergeListsForUpload(localLists, remoteData?.data)
+        await syncMergedListsToLocal(mergedLists, localLists)
+        const uploaded = await uploadLists(getRemoteListsFilePath(), mergedLists, remoteExtraData)
         if (uploaded != null) uploadedCount++
       }
     }
@@ -963,9 +1021,6 @@ const uploadSelectedBackup = async(): Promise<number | null> => {
     }
     if (selection.images) {
       if (await uploadImagesZip() != null) uploadedCount++
-    }
-    if (selection.playStats) {
-      log.info('[WebDAV Sync] Desktop has no local play stats, keep cloud play-stats.json unchanged')
     }
     if (uploadedCount === 0) {
       throw new Error('本地没有可上传的数据，已取消上传以避免覆盖或生成空文件')
@@ -1022,10 +1077,6 @@ const downloadSelectedBackup = async(selection: WebDAVSelection) => {
   if (selection.cookies) await applyRemoteCookies()
   if (selection.themes) await applyRemoteThemesZip()
   if (selection.images) await applyRemoteImagesZip()
-
-  if (selection.playStats) {
-    log.info('[WebDAV Sync] Desktop has no local play stats, skip downloading play-stats.json')
-  }
 
   global.lx.event_app.update_config({ 'sync.webdav.lastSyncTimeLists': lastTimestamp })
 }
@@ -1107,7 +1158,9 @@ export const triggerWebDAVSync = async(isManual = false) => {
       setListsChanged(false)
       setDownloadTasksChanged(false)
     } else if (hasLocalChanges) {
-      await uploadLists(remoteListsPath, localData, remoteData)
+      const mergedData = mergeListsForUpload(localData, remoteData.data)
+      await syncMergedListsToLocal(mergedData, localData)
+      await uploadLists(remoteListsPath, mergedData, remoteData)
       setListsChanged(false)
       setDownloadTasksChanged(false)
     } else if (isManual) {

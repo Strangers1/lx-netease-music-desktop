@@ -68,7 +68,6 @@ export default {
 
     const syncOptionList = [
       { key: 'sync.webdav.syncLists', label: 'setting__sync_webdav_sync_lists' },
-      { key: 'sync.webdav.syncPlayStats', label: 'setting__sync_webdav_sync_play_stats' },
       { key: 'sync.webdav.syncDownloadTasks', label: 'setting__sync_webdav_sync_download_tasks' },
       { key: 'sync.webdav.syncSettings', label: 'setting__sync_webdav_sync_settings' },
       { key: 'sync.webdav.syncThemes', label: 'setting__sync_webdav_sync_themes' },
@@ -96,7 +95,6 @@ export default {
     const hasSelected = () => {
       return !!(
         appSetting['sync.webdav.syncLists'] ||
-        appSetting['sync.webdav.syncPlayStats'] ||
         appSetting['sync.webdav.syncDownloadTasks'] ||
         appSetting['sync.webdav.syncSettings'] ||
         appSetting['sync.webdav.syncThemes'] ||

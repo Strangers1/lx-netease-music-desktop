@@ -72,6 +72,7 @@
 - 音质遵循“所选档位向下兼容”：若全局设置为高解析无损（`hires`），酷我歌曲只有母带（`master`）和 SQ（`flac`）时会回退到 SQ；想播放母带请在设置中选择「臻品母带 / master」或在播放栏音质菜单中手动点击 MASTER。
 - 切换音质时禁止静默切换到其他音源，切换过程保持播放进度与播放/暂停状态，并同步更新全局音质及各音源优先音质设置。
 - 设置页新增各音源优先播放音质设置；下载弹窗和批量下载弹窗支持列出全部可用音质档位与文件大小。
+- 播放栏/播放详情页的音质显示跟随当前实际播放资源；在设置页修改优先播放音质或按音源优先音质时，正在播放的歌曲会自动重新加载到新档位并保持播放进度，修复“显示已切换但实际仍播放旧音质”的问题。
 
 ### 搜索与歌单
 
@@ -92,7 +93,9 @@
 
 - 请求层对连接重置类错误自动重试一次；WebDAV 增加请求超时和 `423 Locked` 线性退避重试。
 - WebSocket 同步客户端开启 `followRedirects`，改善反向代理或重定向环境下的连接。
-- WebDAV 歌单同步与移动端保持一致：使用 `playlists.json`（兼容读取旧 `lists.json`），保留 `playStats`、`playHistory` 等字段；`user_apis.json` 结构与移动端一致；桌面端自身设置仍使用 `settings_desktop.json`，避免覆盖移动端的 `settings.json`。
+- WebDAV 同步与 LX-X 移动端保持一致：使用 `playlists.json`（兼容读取旧 `lists.json`）、`settings.json`、`user_apis.json`、`download-tasks.json`、`cookies.json`、`themes.zip`、`images.zip`，其中 `themes.zip` / `images.zip` 采用移动端可解析的 STORE 模式 ZIP 并自动合并云端已有资源。
+- 桌面端不再提供不存在的「听歌统计」同步选项，也不会读写或覆盖 `play-stats.json`；上传歌单时与云端取并集并补齐移动端 `origin` 字段、保留 `playHistory`/`playStats`/`downloadTasks`；上传设置时保留移动端专有设置键，下载设置时只应用桌面端存在的键并过滤敏感字段。
+- 自动更新固定检查 `Strangers1/lx-netease-music-desktop` 的 Releases，不再使用原仓库更新地址；fork 版本号采用 `LX-N-plus-日期-序号` 的 Release 命名（内部 SemVer `4.0.0-LX-N-plus.日期.序号`）。
 
 ### 构建说明
 
@@ -100,13 +103,13 @@
 - 生成资源与主/渲染进程构建：`npm run build`
 - 生成 Windows 免安装目录：`npm run pack:dir`（输出到 `build/win-unpacked`）
 
-软件变化请查看[更新日志](https://github.com/souvenp/lx-netease-music-desktop/blob/master/CHANGELOG.md)。
+软件变化请查看[更新日志](https://github.com/Strangers1/lx-netease-music-desktop/blob/master/CHANGELOG.md)。
 
-软件下载请查看 [GitHub Releases](https://github.com/souvenp/lx-netease-music-desktop/releases)。
+软件下载请查看 [GitHub Releases](https://github.com/Strangers1/lx-netease-music-desktop/releases)。
 
 使用常见问题请参阅[桌面版常见问题](https://lyswhut.github.io/lx-music-doc/desktop/faq)。
 
-目前本项目的原始发布地址只有 [**GitHub**](https://github.com/souvenp/lx-netease-music-desktop/releases)，其他渠道均为第三方转载发布，与本项目无关！
+目前本项目的发布地址为 [**GitHub Releases**](https://github.com/Strangers1/lx-netease-music-desktop/releases)，其他渠道均为第三方转载发布，与本项目无关！
 
 为了提高使用门槛，本软件内的默认设置、UI 操作不以新手友好为目标，所以使用前建议先根据你的喜好浏览调整一遍软件设置，阅读一遍[音乐播放列表机制](https://lyswhut.github.io/lx-music-doc/desktop/faq/playlist)及[可用的鼠标、键盘快捷操作](https://lyswhut.github.io/lx-music-doc/desktop/faq/hotkey)。
 

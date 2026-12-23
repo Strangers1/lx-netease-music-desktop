@@ -52,6 +52,10 @@ export default {
     const cover = typeof img == 'string' && img ? img.replace('{size}', '480') : null
     return {
       singer: decodeName(formatSingerName(rawData.Singers, 'name')),
+      artists: (rawData.Singers || []).map(item => ({
+        id: String(item.id || item.singerid || ''),
+        name: item.name || '',
+      })).filter(item => item.name),
       name: decodeName(rawData.SongName),
       albumName: decodeName(rawData.AlbumName),
       albumId: rawData.AlbumID,

@@ -168,7 +168,11 @@ export default {
 
         list.push({
           singer: formatSingerName(data.singerList),
-          name: data.name,
+          artists: (data.singerList || []).map(item => ({
+            id: String(item.id || ''),
+            name: item.name || '',
+          })).filter(item => item.name),
+          name: data.name || data.songName,
           albumName: data.album,
           albumId: data.albumId,
           songmid: data.songId,

@@ -23,12 +23,19 @@ export default {
     })
     if (!albumInfoRequest) return Promise.reject(new Error('get album info failed.'))
     const albumInfo = albumInfoRequest[0]
+    const cover = String(albumInfo.sizable_cover || albumInfo.cover || '')
+    const artists = (albumInfo.authors || []).map(item => ({
+      id: String(item.author_id || item.id || ''),
+      name: item.author_name || item.name || '',
+    })).filter(item => item.name)
 
     return {
       name: albumInfo.album_name,
-      image: albumInfo.sizable_cover.replace('{size}', 240),
+      image: cover ? cover.replace('{size}', 480) : '',
       desc: albumInfo.intro,
       authorName: albumInfo.author_name,
+      publishTime: albumInfo.publish_date || '',
+      artists,
       // play_count: this.formatPlayCount(info.count),
     }
   },
@@ -44,6 +51,14 @@ export default {
     let result = await getMusicInfosByList(albumList.info)
 
     const info = await this.getAlbumInfo(id)
+    const artistMap = new Map((info.artists || []).map(item => [item.name, item.id]))
+    result = result.map(item => ({
+      ...item,
+      artists: String(item.singer || '').split(/[、]/).map(name => name.trim()).filter(Boolean).map(name => ({
+        id: artistMap.get(name) || '',
+        name,
+      })),
+    }))
 
     return {
       list: result || [],
@@ -56,7 +71,54 @@ export default {
         img: info.image,
         desc: info.desc,
         author: info.authorName,
+        artists: info.artists || [],
+        publishTime: info.publishTime || '',
         // play_count: this.formatPlayCount(info.count),
+      },
+    }
+  },
+  /**
+   * 获取完整专辑（自动翻页）
+   * @param {*} id
+   */
+  async getAlbum(id) {
+    const limit = 200
+    const all = []
+    let total = 0
+    let info = null
+    let page = 1
+    while (page <= 50) {
+      const data = await this.getAlbumDetail(id, page, limit)
+      if (page === 1) info = data.info
+      total = Number(data.total) || total
+      const list = data.list || []
+      if (!list.length) break
+      all.push(...list)
+      if (total > 0 ? all.length >= total : list.length < limit) break
+      page++
+    }
+    const artistMap = new Map((info?.artists || []).map(item => [item.name, item.id]))
+    if (artistMap.size) {
+      for (const item of all) {
+        if (!item.artists?.length) {
+          item.artists = String(item.singer || '').split(/[、]/).map(name => name.trim()).filter(Boolean).map(name => ({
+            id: artistMap.get(name) || '',
+            name,
+          }))
+        }
+      }
+    }
+    return {
+      list: all,
+      info: {
+        id: String(id),
+        name: info?.name || '',
+        picUrl: info?.img || '',
+        description: info?.desc || '',
+        artists: info?.artists || [],
+        publishTime: info?.publishTime || '',
+        source: 'kg',
+        size: total || all.length,
       },
     }
   },

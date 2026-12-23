@@ -1,4 +1,3 @@
-import { httpFetch } from '../../request'
 import tipSearch from './tipSearch'
 import musicSearch from './musicSearch'
 import { formatSinger } from './util'
@@ -9,7 +8,10 @@ import { apis } from '../api-source'
 import songList from './songList'
 import hotSearch from './hotSearch'
 import comment from './comment'
+import album from './album'
+import singer from './singer'
 import { getQualityDetail } from './quality_detail'
+import { kwWebApi } from './webApi'
 
 const kw = {
   _musicInfoRequestObj: null,
@@ -37,6 +39,8 @@ const kw = {
   musicSearch,
   leaderboard,
   songList,
+  album,
+  singer,
   hotSearch,
   comment,
   getQualityDetail,
@@ -66,11 +70,7 @@ const kw = {
   },
 
   getMusicInfo(songInfo) {
-    if (this._musicInfoRequestObj) this._musicInfoRequestObj.cancelHttp()
-    this._musicInfoRequestObj = httpFetch(`http://www.kuwo.cn/api/www/music/musicInfo?mid=${songInfo.songmid}`)
-    return this._musicInfoRequestObj.promise.then(({ body }) => {
-      return body.code === 200 ? body.data : Promise.reject(new Error(body.msg))
-    })
+    return kwWebApi('/api/www/music/musicInfo', { mid: String(songInfo.songmid) })
   },
 
   getMusicUrls(musicInfo, cb) {

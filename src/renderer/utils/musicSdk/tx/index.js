@@ -5,6 +5,8 @@ import musicSearch from './musicSearch'
 import { apis } from '../api-source'
 import hotSearch from './hotSearch'
 import comment from './comment'
+import album from './album'
+import singer from './artist'
 import { getQualityDetail } from './quality_detail'
 // import tipSearch from './tipSearch'
 
@@ -13,6 +15,8 @@ const tx = {
   leaderboard,
   songList,
   musicSearch,
+  album,
+  singer,
   hotSearch,
   comment,
   getQualityDetail,

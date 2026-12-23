@@ -90,9 +90,15 @@ export default {
 
       let interval = parseInt(info.DURATION)
 
+      const artistNames = decodeName(info.ARTIST || '').split(/[&、]/).map(name => name.trim()).filter(Boolean)
+      const artistIds = String(info.ARTISTID || '').split(/[&,]/).map(id => id.trim()).filter(Boolean)
       result.push({
         name: decodeName(info.SONGNAME),
         singer: formatSinger(decodeName(info.ARTIST)),
+        artists: artistNames.map((name, index) => ({
+          id: artistIds[index] || (artistNames.length === 1 ? artistIds[0] || '' : ''),
+          name,
+        })),
         source: 'kw',
         // img = (info.album.name === '' || info.album.name === '空')
         //   ? `http://player.kuwo.cn/webmusic/sj/dtflagdate?flag=6&rid=MUSIC_160911.jpg`

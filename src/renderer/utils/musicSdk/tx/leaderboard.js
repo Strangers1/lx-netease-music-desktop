@@ -151,6 +151,7 @@ export default {
       // types.reverse()
       return {
         singer: formatSingerName(item.singer, 'name'),
+        artists: (item.singer || []).map(s => ({ id: String(s.mid || s.id || ''), name: s.name || '' })).filter(s => s.name),
         name: item.title,
         albumName: item.album.name,
         albumId: item.album.mid,

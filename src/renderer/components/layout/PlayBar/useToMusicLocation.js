@@ -14,25 +14,27 @@ const getMusicLocationRoute = (listId, scrollIndex) => {
     }
   }
 
-  const albumMatch = /^wy_album_(.+)$/.exec(listId)
+  const albumMatch = /^(wy|tx|kg|kw|mg)_album_(.+)$/.exec(listId)
   if (albumMatch) {
     return {
       path: '/netease/album',
       query: {
-        id: albumMatch[1],
+        source: albumMatch[1],
+        id: albumMatch[2],
         scrollIndex,
         locationId,
       },
     }
   }
 
-  const artistMatch = /^wy_artist_(.+)_(hot|time)$/.exec(listId)
+  const artistMatch = /^(wy|tx|kg|kw|mg)_artist_(.+)_(hot|time)$/.exec(listId)
   if (artistMatch) {
     return {
       path: '/netease/artist',
       query: {
-        id: artistMatch[1],
-        sort: artistMatch[2],
+        source: artistMatch[1],
+        id: artistMatch[2],
+        sort: artistMatch[3],
         scrollIndex,
         locationId,
       },

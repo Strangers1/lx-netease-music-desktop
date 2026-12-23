@@ -1,45 +1,44 @@
 import { computed } from '@common/utils/vueTools'
 import { useRouter } from '@common/utils/vueRouter'
 import { playMusicInfo } from '@renderer/store/player/state'
+import { getMusicAlbum, getMusicArtists, isMusicDetailSource } from '@renderer/utils/musicLinks'
 
 export default () => {
   const router = useRouter()
 
   const currentMusic = computed(() => {
     const musicInfo = playMusicInfo.musicInfo
-    if (!musicInfo || !('source' in musicInfo) || musicInfo.source !== 'wy') return null
+    if (!musicInfo || !('source' in musicInfo) || !isMusicDetailSource(musicInfo.source)) return null
     return musicInfo
   })
 
-  const neteaseArtists = computed(() => currentMusic.value?.meta.artists ?? [])
+  const neteaseArtists = computed(() => currentMusic.value ? getMusicArtists(currentMusic.value) : [])
   const neteaseArtist = computed(() => neteaseArtists.value[0] ?? null)
-  const neteaseAlbum = computed(() => {
-    const musicInfo = currentMusic.value
-    if (!musicInfo?.meta.albumId) return null
-    return {
-      id: musicInfo.meta.albumId,
-      name: musicInfo.meta.albumName || musicInfo.meta.albumId,
-    }
-  })
+  const neteaseAlbum = computed(() => currentMusic.value ? getMusicAlbum(currentMusic.value) : null)
 
   const openNeteaseArtist = (targetArtist?: { id: string | number, name: string }) => {
     const artist = targetArtist ?? neteaseArtist.value
-    if (!artist) return
+    const source = currentMusic.value?.source
+    if (!artist || !source) return
+    const query: Record<string, string> = {
+      source,
+      name: artist.name,
+    }
+    if (artist.id) query.id = String(artist.id)
     void router.push({
       path: '/netease/artist',
-      query: {
-        id: String(artist.id),
-        name: artist.name,
-      },
+      query,
     })
   }
 
   const openNeteaseAlbum = () => {
     const album = neteaseAlbum.value
-    if (!album) return
+    const source = currentMusic.value?.source
+    if (!album || !source) return
     void router.push({
       path: '/netease/album',
       query: {
+        source,
         id: String(album.id),
         name: String(album.name),
       },

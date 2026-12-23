@@ -2,7 +2,7 @@
   <div :class="$style.container">
     <section :class="$style.hero">
       <button
-        v-if="artist?.id"
+        v-if="source == 'wy' && effectiveArtistId"
         type="button"
         :class="[$style.follow, { [$style.liked]: isFollowed }]"
         :aria-label="isFollowed ? '取消关注' : '关注歌手'"
@@ -33,7 +33,7 @@
         <button type="button" :class="{[$style.active]: tab == 'songs'}" @click="tab = 'songs'">歌曲</button>
         <button type="button" :class="{[$style.active]: tab == 'albums'}" @click="tab = 'albums'">专辑</button>
       </div>
-      <div v-show="tab == 'songs'" :class="$style.songSortTabs">
+      <div v-show="tab == 'songs' && supportsSort" :class="$style.songSortTabs">
         <button type="button" :class="{[$style.active]: songSort == 'hot'}" @click="handleSongSortChange('hot')">热门</button>
         <button type="button" :class="{[$style.active]: songSort == 'time'}" @click="handleSongSortChange('time')">最新</button>
       </div>
@@ -62,7 +62,7 @@
           <img :src="album.info.img" decoding="async" loading="lazy">
           <strong>{{ album.info.name }}</strong>
           <span>{{ album.info.author }}</span>
-          <em>{{ album.count }} 首</em>
+          <em v-if="album.count">{{ album.count }} 首</em>
         </button>
       </div>
     </div>
@@ -72,8 +72,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from '@common/utils/vueTools'
 import { useRoute, useRouter } from '@common/utils/vueRouter'
-import musicSdk from '@renderer/utils/musicSdk'
 import { deduplicationList, toNewMusicInfo } from '@renderer/utils'
+import { DETAIL_SOURCE_NAMES, getArtistAlbums, getArtistInfo, getArtistSongs, isSupportedSource, resolveArtistId } from '@renderer/utils/musicSdk/platformDetail'
 import { setTempList } from '@renderer/store/list/action'
 import { playList } from '@renderer/core/player'
 import { LIST_IDS } from '@common/constants'
@@ -82,6 +82,11 @@ import { wyFollowedArtists } from '@renderer/store/user/state'
 
 const route = useRoute()
 const router = useRouter()
+const source = computed(() => {
+  const raw = String(route.query.source ?? 'wy')
+  return isSupportedSource(raw) ? raw : 'wy'
+})
+const supportsSort = computed(() => source.value == 'wy' || source.value == 'tx')
 const tab = ref<'songs' | 'albums'>('songs')
 const getRouteSongSort = () => route.query.sort == 'time' ? 'time' : 'hot'
 const songSort = ref<'hot' | 'time'>(getRouteSongSort())
@@ -91,17 +96,19 @@ const albums = ref<any[]>([])
 const songMessage = ref('加载中...')
 const albumMessage = ref('加载中...')
 const onlineListRef = ref<any>(null)
+const resolvedArtistId = ref('')
 
 const artistId = computed(() => String(route.query.id ?? ''))
-const displayName = computed(() => artist.value?.info?.name ?? route.query.name ?? '网易云歌手')
+const effectiveArtistId = computed(() => artistId.value || resolvedArtistId.value)
+const displayName = computed(() => artist.value?.info?.name ?? route.query.name ?? `${(DETAIL_SOURCE_NAMES as Record<string, string>)[source.value] || ''}歌手`)
 const artistAvatar = computed(() => artist.value?.info?.avatar ?? artist.value?.info?.cover ?? '')
 const artistBg = computed(() => artist.value?.info?.cover ?? artistAvatar.value)
 const artistAlias = computed(() => artist.value?.info?.alias?.length ? artist.value.info.alias[0] : '')
 const artistDesc = computed(() => artist.value?.info?.desc ?? '')
 const songTotal = computed(() => artist.value?.count?.music ?? songs.value.length)
 const albumTotal = computed(() => artist.value?.count?.album ?? albums.value.length)
-const isFollowed = computed(() => wyFollowedArtists.some(item => String(item.id) == artistId.value))
-const artistSongListId = computed(() => `wy_artist_${artistId.value}_${songSort.value}`)
+const isFollowed = computed(() => source.value == 'wy' && wyFollowedArtists.some(item => String(item.id) == effectiveArtistId.value))
+const artistSongListId = computed(() => `${source.value}_artist_${effectiveArtistId.value || 'name'}_${songSort.value}`)
 
 const restoreScroll = () => {
   const index = route.query.scrollIndex
@@ -113,10 +120,11 @@ const restoreScroll = () => {
 }
 
 const loadSongs = async(sort = songSort.value) => {
-  if (!artistId.value) return
+  const id = effectiveArtistId.value
+  if (!id) return
   songMessage.value = '加载中...'
   try {
-    const songRes = await musicSdk.wy.singer.getSongList(artistId.value, 1, 100, sort)
+    const songRes = await getArtistSongs(source.value, id, { page: 1, limit: 100, sort })
     if (sort != songSort.value) return
     songs.value = deduplicationList(songRes.list.map((m: any) => toNewMusicInfo(m)) as LX.Music.MusicInfoOnline[])
     restoreScroll()
@@ -130,16 +138,30 @@ const loadSongs = async(sort = songSort.value) => {
 }
 
 const load = async() => {
-  if (!artistId.value) {
+  artist.value = null
+  songs.value = []
+  albums.value = []
+  resolvedArtistId.value = ''
+  const routeName = String(route.query.name ?? '')
+  if (!artistId.value && !routeName) {
     songMessage.value = '缺少歌手 ID'
     albumMessage.value = '缺少歌手 ID'
     return
   }
+  songMessage.value = '加载中...'
+  albumMessage.value = '加载中...'
   try {
+    let id = artistId.value
+    if (!id) {
+      id = await resolveArtistId(source.value, routeName)
+      if (!id) throw new Error(`未找到歌手「${routeName}」`)
+      resolvedArtistId.value = id
+    }
     const [info, albumRes] = await Promise.all([
-      musicSdk.wy.singer.getInfo(artistId.value),
-      musicSdk.wy.singer.getAlbumList(artistId.value, 1, 100),
+      getArtistInfo(source.value, id, routeName),
+      getArtistAlbums(source.value, id, { page: 1, limit: 100 }),
     ])
+    if (id != effectiveArtistId.value) return
     artist.value = info
     albums.value = albumRes.list
     await loadSongs()
@@ -155,6 +177,7 @@ const openAlbum = (album: any) => {
   void router.push({
     path: '/netease/album',
     query: {
+      source: source.value,
       id: String(album.id),
       name: album.info.name,
     },
@@ -173,10 +196,10 @@ const handleSongSortChange = (sort: 'hot' | 'time') => {
 }
 
 const handleFollowArtist = async() => {
-  if (!artist.value?.id) return
+  if (source.value != 'wy' || !effectiveArtistId.value) return
   await toggleWyFollowArtist({
-    id: artist.value.id,
-    name: artist.value.info?.name,
+    id: effectiveArtistId.value,
+    name: artist.value?.info?.name,
     picUrl: artistAvatar.value,
     img1v1Url: artistAvatar.value,
   })
@@ -196,7 +219,7 @@ watch(() => [route.query.scrollIndex, route.query.locationId, route.query.sort],
   restoreScroll()
 })
 
-watch(() => route.query.id, () => {
+watch(() => [route.query.id, route.query.source, route.query.name], () => {
   songSort.value = getRouteSongSort()
   void load()
 })

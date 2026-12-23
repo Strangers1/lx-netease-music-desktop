@@ -129,6 +129,10 @@ export default {
       }
       return {
         singer: formatSingerName(item.authors, 'author_name'),
+        artists: (item.authors || []).map(item => ({
+          id: String(item.author_id || item.singer_id || item.id || ''),
+          name: item.author_name || item.name || '',
+        })).filter(item => item.name),
         name: decodeName(item.songname),
         albumName: decodeName(item.remark),
         albumId: item.album_id,

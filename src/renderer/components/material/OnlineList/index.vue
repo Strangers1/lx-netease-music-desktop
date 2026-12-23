@@ -43,13 +43,13 @@
                   <span v-if="sourceTag" class="no-select badge badge-theme-tertiary">{{ item.source }}</span>
                 </div>
                 <div class="list-item-cell" style="flex: 0 0 20%;">
-                  <template v-if="getWyArtists(item).length">
-                    <template v-for="(artist, artistIndex) in getWyArtists(item)" :key="artist.id || artist.name"><span v-if="artistIndex" :class="$style.linkSep">、</span><button type="button" :class="$style.linkText" @click.stop="openWyArtist(artist)">{{ artist.name }}</button></template>
+                  <template v-if="getMusicArtists(item).length">
+                    <template v-for="(artist, artistIndex) in getMusicArtists(item)" :key="artist.id || artist.name"><span v-if="artistIndex" :class="$style.linkSep">、</span><button type="button" :class="$style.linkText" @click.stop="openArtist(artist, item.source)">{{ artist.name }}</button></template>
                   </template>
                   <span v-else class="select" :aria-label="item.singer">{{ item.singer }}</span>
                 </div>
                 <div class="list-item-cell" style="flex: 0 0 20%;">
-                  <button v-if="item.source === 'wy' && item.meta.albumId" type="button" :class="$style.linkText" @click.stop="openWyAlbum(item)">{{ item.meta.albumName }}</button>
+                  <button v-if="getMusicAlbum(item)" type="button" :class="$style.linkText" @click.stop="openAlbum(item)">{{ item.meta.albumName }}</button>
                   <span v-else class="select" :aria-label="item.meta.albumName">{{ item.meta.albumName }}</span>
                 </div>
                 <div class="list-item-cell" style="flex: 0 0 8%;"><span class="no-select">{{ item.interval || '--/--' }}</span></div>
@@ -90,13 +90,13 @@
                   <span v-if="sourceTag" class="no-select badge badge-theme-tertiary">{{ item.source }}</span>
                 </div>
                 <div class="list-item-cell" style="flex: 0 0 24%;">
-                  <template v-if="getWyArtists(item).length">
-                    <template v-for="(artist, artistIndex) in getWyArtists(item)" :key="artist.id || artist.name"><span v-if="artistIndex" :class="$style.linkSep">、</span><button type="button" :class="$style.linkText" @click.stop="openWyArtist(artist)">{{ artist.name }}</button></template>
+                  <template v-if="getMusicArtists(item).length">
+                    <template v-for="(artist, artistIndex) in getMusicArtists(item)" :key="artist.id || artist.name"><span v-if="artistIndex" :class="$style.linkSep">、</span><button type="button" :class="$style.linkText" @click.stop="openArtist(artist, item.source)">{{ artist.name }}</button></template>
                   </template>
                   <span v-else class="select" :aria-label="item.singer">{{ item.singer }}</span>
                 </div>
                 <div class="list-item-cell" style="flex: 0 0 27%;">
-                  <button v-if="item.source === 'wy' && item.meta.albumId" type="button" :class="$style.linkText" @click.stop="openWyAlbum(item)">{{ item.meta.albumName }}</button>
+                  <button v-if="getMusicAlbum(item)" type="button" :class="$style.linkText" @click.stop="openAlbum(item)">{{ item.meta.albumName }}</button>
                   <span v-else class="select" :aria-label="item.meta.albumName">{{ item.meta.albumName }}</span>
                 </div>
                 <div class="list-item-cell" style="flex: 0 0 10%;"><span class="no-select">{{ item.interval || '--/--' }}</span></div>
@@ -146,6 +146,7 @@ import { wyLikedSongIds } from '@renderer/store/user/state'
 import { toggleWyLike } from '@renderer/store/user/action'
 import { showToast } from '@renderer/utils/showToast'
 import { getQualityTag } from '@renderer/utils/quality'
+import { getMusicAlbum, getMusicArtists } from '@renderer/utils/musicLinks'
 export default {
   name: 'MaterialOnlineList',
   props: {
@@ -268,27 +269,25 @@ export default {
         showToast(`喜欢歌曲失败：${err?.message || '未知错误'}`)
       })
     }
-    const getWyArtists = musicInfo => {
-      if (musicInfo.source !== 'wy') return []
-      return musicInfo.meta.artists || []
-    }
-    const openWyArtist = artist => {
+    const openArtist = (artist, source) => {
       if (!artist) return
+      const query = { name: artist.name }
+      if (artist.id) query.id = String(artist.id)
+      if (source) query.source = source
       void router.push({
         path: '/netease/artist',
-        query: {
-          id: String(artist.id),
-          name: artist.name,
-        },
+        query,
       })
     }
-    const openWyAlbum = musicInfo => {
-      if (musicInfo.source !== 'wy' || !musicInfo.meta.albumId) return
+    const openAlbum = musicInfo => {
+      const album = getMusicAlbum(musicInfo)
+      if (!album) return
       void router.push({
         path: '/netease/album',
         query: {
-          id: String(musicInfo.meta.albumId),
-          name: musicInfo.meta.albumName,
+          source: musicInfo.source,
+          id: album.id,
+          name: album.name,
         },
       })
     }
@@ -383,10 +382,11 @@ export default {
       playerInfo,
       wyLikedSongIds,
       handleWyLikeClick,
-      getWyArtists,
+      getMusicArtists,
+      getMusicAlbum,
       getQualityTag,
-      openWyArtist,
-      openWyAlbum,
+      openArtist,
+      openAlbum,
     }
   },
 }

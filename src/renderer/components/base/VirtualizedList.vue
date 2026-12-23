@@ -250,7 +250,7 @@ export default {
     }
 
     const getScrollTop = () => {
-      return isAutoScrolling ? scrollToValue : dom_scrollContainer.value.scrollTop
+      return isAutoScrolling ? scrollToValue : (dom_scrollContainer.value?.scrollTop ?? 0)
     }
 
     const handleResize = () => {

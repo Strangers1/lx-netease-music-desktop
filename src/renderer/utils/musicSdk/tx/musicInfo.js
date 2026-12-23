@@ -94,6 +94,7 @@ export default (songmid) => {
     }
     return {
       singer: getSinger(item.singer),
+      artists: (item.singer || []).map(s => ({ id: String(s.mid || s.id || ''), name: s.name || '' })).filter(s => s.name),
       name: item.title,
       albumName,
       albumId,

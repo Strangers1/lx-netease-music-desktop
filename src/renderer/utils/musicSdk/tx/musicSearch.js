@@ -202,6 +202,7 @@ export default {
       else if (singerMid) img = `https://y.gtimg.cn/music/photo_new/T001R500x500M000${singerMid}.jpg`
       list.push({
         singer: formatSingerName(item.singer, 'name'),
+        artists: (item.singer || []).map(s => ({ id: String(s.mid || s.id || ''), name: s.name || '' })).filter(s => s.name),
         // name: item.name + (item.title_extra ?? ''),
         name: item.title,
         albumName,

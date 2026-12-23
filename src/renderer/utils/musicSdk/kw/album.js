@@ -1,16 +1,16 @@
 import { httpFetch } from '../../request'
-import { decodeName } from '../../index'
+import { decodeName, formatPlayTime } from '../../index'
 import { formatSinger, objStr2JSON } from './util'
 
 // let requestObj_list
 export default {
   limit_list: 36,
   limit_song: 1000,
-  filterListDetail(rawList, albumName, albumId) {
+  filterListDetail(rawList, albumName, albumId, albumArtists = []) {
     // console.log(rawList)
     // console.log(rawList.length, rawList2.length)
     return rawList.map((item, inedx) => {
-      let formats = item.formats.split('|')
+      let formats = (item.formats || '').split('|')
       let types = []
       let _types = {}
       if (formats.includes('MP3128')) {
@@ -68,15 +68,28 @@ export default {
         }
       }
       // types.reverse()
+      const artistNames = formatSinger(decodeName(item.artist || '')).split(/[&、]/).map(name => name.trim()).filter(Boolean)
+      const artistIds = String(item.allartistid || item.artistid || '').split(/[&,]/).map(id => id.trim()).filter(Boolean)
+      let img = item.img || item.pic || ''
+      if (!img && item.web_albumpic_short) {
+        img = 'https://img1.kuwo.cn/star/albumcover/' + String(item.web_albumpic_short).replace(/^120\//, '500/')
+      } else if (!img && item.pic120) {
+        img = String(item.pic120).replace(/\/star\/albumcover\/120\//, '/star/albumcover/500/')
+      }
+      img = String(img || '').replace(/^http:\/\//, 'https://')
       return {
         singer: formatSinger(decodeName(item.artist)),
+        artists: artistNames.map((name, index) => ({
+          id: artistIds[index] || (artistNames.length === 1 ? artistIds[0] || '' : ''),
+          name,
+        })),
         name: decodeName(item.name),
         albumName,
         albumId,
         songmid: item.id,
         source: 'kw',
-        interval: null,
-        img: item.pic,
+        interval: item.duration ? formatPlayTime(parseInt(item.duration)) : null,
+        img,
         lrc: null,
         otherSource: null,
         types,
@@ -103,21 +116,59 @@ export default {
       // console.log(body)
       if (!body.musiclist) return this.getAlbumListDetail(id, page, ++retryNum)
       body.name = decodeName(body.name)
+      const artistNames = decodeName(body.artist || '').split(/[&、]/).map(name => name.trim()).filter(Boolean)
+      const artistIds = String(body.artistid || '').split(/[&,]/).map(id => id.trim()).filter(Boolean)
+      const artists = artistNames.map((name, index) => ({
+        id: artistIds[index] || (artistNames.length === 1 ? artistIds[0] || '' : ''),
+        name,
+      }))
+      const img = String(body.img || body.hts_img || '').replace(/^http:\/\//, 'https://')
       return {
-        list: this.filterListDetail(body.musiclist, body.name, body.albumid),
+        list: this.filterListDetail(body.musiclist, body.name, body.albumid, artists),
         page,
         limit: this.limit_song,
         total: parseInt(body.songnum),
         source: 'kw',
         info: {
           name: body.name,
-          img: body.img || body.hts_img,
+          img,
           desc: decodeName(body.info),
           author: decodeName(body.artist),
+          artists,
+          publishTime: body.pub || body.publish_time || body.pubdate || '',
           // play_count: this.formatPlayCount(body.playnum),
         },
       }
     })
+  },
+  async getAlbum(id) {
+    const all = []
+    let total = 0
+    let info = null
+    let page = 1
+    while (page <= 20) {
+      const data = await this.getAlbumListDetail(id, page)
+      if (page === 1) info = data.info
+      total = Number(data.total) || total
+      const list = data.list || []
+      if (!list.length) break
+      all.push(...list)
+      if (total > 0 ? all.length >= total : list.length < this.limit_song) break
+      page++
+    }
+    return {
+      list: all,
+      info: {
+        id: String(id),
+        name: info?.name || '',
+        picUrl: info?.img || '',
+        description: info?.desc || '',
+        artists: info?.artists || [],
+        publishTime: info?.publishTime || '',
+        source: 'kw',
+        size: total || all.length,
+      },
+    }
   },
   // getAlbumListDetail(id, page, retryNum = 0) {
   //   if (retryNum > 2) return Promise.reject(new Error('try max num'))

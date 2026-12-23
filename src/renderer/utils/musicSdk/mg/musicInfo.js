@@ -63,6 +63,10 @@ export const filterMusicInfoList = (rawList) => {
 
     list.push({
       singer: formatSingerName(item.artists, 'name'),
+      artists: (item.artists || item.singerList || []).map(s => ({
+        id: String(s.id || s.singerId || ''),
+        name: s.name || '',
+      })).filter(s => s.name),
       name: item.songName,
       albumName: item.album,
       albumId: item.albumId,

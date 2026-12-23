@@ -229,7 +229,7 @@ export default {
     }
 
     const getScrollTop = () => {
-      return isScrolling ? scrollToValue : dom_scrollContainer.value.scrollTop
+      return isScrolling ? scrollToValue : (dom_scrollContainer.value?.scrollTop ?? 0)
     }
 
     const handleResize = () => {

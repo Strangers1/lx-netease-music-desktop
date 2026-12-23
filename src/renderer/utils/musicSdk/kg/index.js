@@ -6,6 +6,8 @@ import pic from './pic'
 import lyric from './lyric'
 import hotSearch from './hotSearch'
 import comment from './comment'
+import singer from './singer'
+import album from './album'
 import { getQualityDetail } from './quality_detail'
 // import tipSearch from './tipSearch'
 
@@ -14,6 +16,8 @@ const kg = {
   leaderboard,
   songList,
   musicSearch,
+  singer,
+  album,
   hotSearch,
   comment,
   getQualityDetail,

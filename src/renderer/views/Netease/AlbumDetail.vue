@@ -2,7 +2,7 @@
   <div :class="$style.container">
     <section :class="$style.header">
       <button
-        v-if="album?.id"
+        v-if="source == 'wy' && album?.id"
         type="button"
         :class="[$style.subBtn, { [$style.liked]: isSubscribed }]"
         :aria-label="isSubscribed ? '取消收藏' : '收藏专辑'"
@@ -15,11 +15,11 @@
       <div :class="$style.inner">
         <img v-if="cover" :class="$style.cover" :src="cover" decoding="async">
         <div :class="$style.meta">
-          <h2>{{ album?.name || route.query.name || '网易云专辑' }}</h2>
+          <h2>{{ album?.name || route.query.name || `${(DETAIL_SOURCE_NAMES as Record<string, string>)[source]}专辑` }}</h2>
           <p>
             <button
               v-for="artist in artists"
-              :key="artist.id"
+              :key="artist.id || artist.name"
               type="button"
               @click="openArtist(artist)"
             >
@@ -34,7 +34,7 @@
     <div :class="$style.list">
       <material-online-list
         ref="onlineListRef"
-        :list-id="`wy_album_${albumId}`"
+        :list-id="`${source}_album_${albumId}`"
         force-play-list
         :page="1"
         :limit="Math.max(list.length, 1)"
@@ -50,8 +50,8 @@
 <script setup lang="ts">
 import { computed, nextTick, onMounted, ref, watch } from '@common/utils/vueTools'
 import { useRoute, useRouter } from '@common/utils/vueRouter'
-import musicSdk from '@renderer/utils/musicSdk'
 import { deduplicationList, toNewMusicInfo } from '@renderer/utils'
+import { DETAIL_SOURCE_NAMES, getAlbumDetail, isSupportedSource } from '@renderer/utils/musicSdk/platformDetail'
 import { setTempList } from '@renderer/store/list/action'
 import { playList } from '@renderer/core/player'
 import { LIST_IDS } from '@common/constants'
@@ -60,6 +60,10 @@ import { wySubscribedAlbums } from '@renderer/store/user/state'
 
 const route = useRoute()
 const router = useRouter()
+const source = computed(() => {
+  const raw = String(route.query.source ?? 'wy')
+  return isSupportedSource(raw) ? raw : 'wy'
+})
 const album = ref<any>(null)
 const list = ref<LX.Music.MusicInfoOnline[]>([])
 const message = ref('加载中...')
@@ -68,10 +72,12 @@ const albumId = computed(() => String(route.query.id ?? ''))
 const cover = computed(() => album.value?.picUrl ?? album.value?.blurPicUrl ?? '')
 const artists = computed(() => album.value?.artists ?? [])
 const albumDesc = computed(() => album.value?.description || album.value?.briefDesc || '')
-const isSubscribed = computed(() => wySubscribedAlbums.some(item => String(item.id) == albumId.value))
+const isSubscribed = computed(() => source.value == 'wy' && wySubscribedAlbums.some(item => String(item.id) == albumId.value))
 const publishDate = computed(() => {
   const time = album.value?.publishTime
-  return time ? new Date(time).toLocaleDateString() : '未知日期'
+  if (!time) return '未知日期'
+  const date = new Date(time)
+  return isNaN(date.getTime()) ? String(time) : date.toLocaleDateString()
 })
 
 const restoreScroll = () => {
@@ -83,12 +89,15 @@ const restoreScroll = () => {
 }
 
 const load = async() => {
+  album.value = null
+  list.value = []
   if (!albumId.value) {
     message.value = '缺少专辑 ID'
     return
   }
+  message.value = '加载中...'
   try {
-    const res = await musicSdk.wy.album.getAlbum(albumId.value)
+    const res = await getAlbumDetail(source.value, albumId.value)
     album.value = res.info
     list.value = deduplicationList(res.list.map((m: any) => toNewMusicInfo(m)) as LX.Music.MusicInfoOnline[])
     restoreScroll()
@@ -99,23 +108,25 @@ const load = async() => {
   }
 }
 
-const openArtist = (artist: { id: string | number, name: string }) => {
+const openArtist = (artist: { id?: string | number, name: string }) => {
+  const query: Record<string, string> = {
+    source: source.value,
+    name: artist.name,
+  }
+  if (artist.id) query.id = String(artist.id)
   void router.push({
     path: '/netease/artist',
-    query: {
-      id: String(artist.id),
-      name: artist.name,
-    },
+    query,
   })
 }
 
 const handlePlayList = async(index: number) => {
-  await setTempList(`wy_album_${albumId.value}`, [...list.value])
+  await setTempList(`${source.value}_album_${albumId.value}`, [...list.value])
   playList(LIST_IDS.TEMP, index)
 }
 
 const handleSubAlbum = async() => {
-  if (!album.value?.id) return
+  if (source.value != 'wy' || !album.value?.id) return
   await toggleWySubAlbum({
     id: album.value.id,
     name: album.value.name,
@@ -132,7 +143,7 @@ watch(() => [route.query.scrollIndex, route.query.locationId], () => {
   restoreScroll()
 })
 
-watch(() => route.query.id, () => {
+watch(() => [route.query.id, route.query.source], () => {
   void load()
 })
 </script>

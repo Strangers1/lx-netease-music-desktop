@@ -461,14 +461,21 @@ export default {
 
   &::before {
     content: '♪';
+    position: absolute;
+    inset: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
     font-size: 1.7em;
     line-height: 1;
     opacity: .65;
+    pointer-events: none;
   }
 
   img {
     position: relative;
     z-index: 1;
+    flex: none;
     width: 100%;
     height: 100%;
     object-fit: cover;

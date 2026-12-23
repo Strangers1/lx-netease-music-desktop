@@ -17,10 +17,12 @@ div(:class="$style.footerLeftControlBtns")
   common-sound-effect-btn
   common-playback-rate-btn
   common-volume-btn
+  play-quality-btn
   common-toggle-play-mode-btn
   button(:class="$style.footerLeftControlBtn" :aria-label="$t('player__add_music_to')" @click="isShowAddMusicTo = true")
     svg(version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" viewBox="0 0 512 512" space="preserve")
       use(xlink:href="#icon-add-2")
+  play-list-btn(:btn-class="$style.footerLeftControlBtn" icon-height="95%")
   common-list-add-modal(v-model:show="isShowAddMusicTo" :music-info="playMusicInfo.musicInfo")
 
 </template>
@@ -41,11 +43,17 @@ import {
 
 import useNextTogglePlay from '@renderer/utils/compositions/useNextTogglePlay'
 import useToggleDesktopLyric from '@renderer/utils/compositions/useToggleDesktopLyric'
+import PlayQualityBtn from '../../PlayBar/QualityBtn.vue'
+import PlayListBtn from '../../PlayBar/PlayListBtn.vue'
 import { dialog } from '@renderer/plugins/Dialog'
 import { setMediaDeviceId } from '@renderer/plugins/player'
 import { appSetting, saveMediaDeviceId, setEnableAudioVisualization } from '@renderer/store/setting'
 
 export default {
+  components: {
+    PlayQualityBtn,
+    PlayListBtn,
+  },
   setup() {
     const t = useI18n()
     // const setting = useRefGetter('setting')

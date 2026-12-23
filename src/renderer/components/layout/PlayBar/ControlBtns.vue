@@ -14,8 +14,10 @@
         <use xlink:href="#icon-desktop-lyric-off" />
       </svg>
     </button>
+    <play-quality-btn />
     <common-volume-btn />
     <common-toggle-play-mode-btn />
+    <play-list-btn :btn-class="$style.titleBtn" />
     <common-list-add-modal v-model:show="isShowAddMusicTo" :music-info="playMusicInfo.musicInfo" />
   </div>
 </template>
@@ -23,10 +25,16 @@
 <script>
 import { ref } from '@common/utils/vueTools'
 import useToggleDesktopLyric from '@renderer/utils/compositions/useToggleDesktopLyric'
+import PlayQualityBtn from './QualityBtn.vue'
+import PlayListBtn from './PlayListBtn.vue'
 import { musicInfo, playMusicInfo } from '@renderer/store/player/state'
 import { appSetting } from '@renderer/store/setting'
 
 export default {
+  components: {
+    PlayQualityBtn,
+    PlayListBtn,
+  },
   setup() {
     const isShowAddMusicTo = ref(false)
     const {

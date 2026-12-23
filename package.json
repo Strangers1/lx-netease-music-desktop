@@ -1,6 +1,6 @@
 {
   "name": "lx-music-desktop-netease",
-  "version": "4.0.0-LX-N-plus.20261223.1",
+  "version": "4.0.0-LX-N-plus.20261223.2",
   "description": "一个免费的音乐查找助手",
   "main": "./dist/main.js",
   "scripts": {

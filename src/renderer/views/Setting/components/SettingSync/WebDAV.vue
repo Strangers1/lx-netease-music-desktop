@@ -7,7 +7,7 @@ dd
 
     .p(:class="$style.frequencyRow")
       span(:class="$style.frequencyLabel") {{ $t('setting__sync_webdav_frequency') }}
-      base-selection(:model-value="appSetting['sync.webdav.autoSyncFrequency']" :list="frequencyList" item-key="value" item-name="label" @change="updateSetting({ 'sync.webdav.autoSyncFrequency': $event.value })")
+      base-selection(:model-value="effectiveFrequency" :list="frequencyList" item-key="value" item-name="label" @change="updateSetting({ 'sync.webdav.autoSyncFrequency': $event.value })")
 
     div(:class="$style.syncOptions")
       base-checkbox(v-for="option in syncOptionList" :id="`setting_sync_webdav_${option.key.replace(/\\./g, '_')}`" :key="option.key" :class="$style.syncOption" :model-value="appSetting[option.key]" :label="$t(option.label)" @update:model-value="updateSetting({ [option.key]: $event })")
@@ -34,8 +34,7 @@ dd
 
     .p.gap-top
       base-btn.btn(min :disabled="!hasUrl || isTesting" @click="handleTestConnection") {{ isTesting ? $t('setting__sync_webdav_testing') : $t('setting__sync_webdav_test') }}
-      base-btn.btn(min :disabled="!hasUrl || isUploading" @click="handleUploadSelected") {{ isUploading ? $t('setting__sync_webdav_uploading') : $t('setting__sync_webdav_upload_selected') }}
-      base-btn.btn(min :disabled="!hasUrl || isDownloading" @click="handleDownloadSelected") {{ isDownloading ? $t('setting__sync_webdav_downloading') : $t('setting__sync_webdav_download_selected') }}
+      base-btn.btn(min :disabled="!hasUrl || isSyncing" @click="handleSyncSelected") {{ isSyncing ? $t('setting__sync_webdav_syncing') : $t('setting__sync_webdav_sync_now') }}
 
     .p.small {{ $t('setting__sync_webdav_last_sync', { time: lastSyncTimeListsStr }) }}
 </template>
@@ -53,24 +52,20 @@ export default {
   name: 'SettingSyncWebDAV',
   setup() {
     const isTesting = ref(false)
-    const isUploading = ref(false)
-    const isDownloading = ref(false)
+    const isSyncing = ref(false)
 
     const isAutoSync = computed(() => !!appSetting['sync.webdav.autoSync'])
     const hasUrl = computed(() => !!appSetting['sync.webdav.url'])
+    const effectiveFrequency = computed(() => appSetting['sync.webdav.autoSyncFrequency'] === 'realtime' ? 'realtime' : 'startup')
 
     const frequencyList = [
       { value: 'realtime', label: window.i18n.t('setting__sync_webdav_frequency_realtime') },
       { value: 'startup', label: window.i18n.t('setting__sync_webdav_frequency_startup') },
-      { value: 'daily', label: window.i18n.t('setting__sync_webdav_frequency_daily') },
-      { value: 'weekly', label: window.i18n.t('setting__sync_webdav_frequency_weekly') },
     ]
 
     const syncOptionList = [
       { key: 'sync.webdav.syncLists', label: 'setting__sync_webdav_sync_lists' },
-      { key: 'sync.webdav.syncDownloadTasks', label: 'setting__sync_webdav_sync_download_tasks' },
       { key: 'sync.webdav.syncSettings', label: 'setting__sync_webdav_sync_settings' },
-      { key: 'sync.webdav.syncThemes', label: 'setting__sync_webdav_sync_themes' },
       { key: 'sync.webdav.syncImages', label: 'setting__sync_webdav_sync_images' },
       { key: 'sync.webdav.syncCookies', label: 'setting__sync_webdav_sync_cookies' },
     ]
@@ -95,9 +90,7 @@ export default {
     const hasSelected = () => {
       return !!(
         appSetting['sync.webdav.syncLists'] ||
-        appSetting['sync.webdav.syncDownloadTasks'] ||
         appSetting['sync.webdav.syncSettings'] ||
-        appSetting['sync.webdav.syncThemes'] ||
         appSetting['sync.webdav.syncImages'] ||
         appSetting['sync.webdav.syncCookies']
       )
@@ -108,7 +101,9 @@ export default {
       loadingRef.value = true
       try {
         await sendSyncAction({ action })
-        if (action == 'webdav_download_selected') userApi.list = await getUserApiList()
+        if (action == 'webdav_download_selected' || action == 'webdav_sync_selected') {
+          userApi.list = await getUserApiList()
+        }
         showToast(successText)
       } catch (err) {
         showToast(`${window.i18n.t('setting__sync_webdav_failed')}: ${err?.message || err}`, 4000)
@@ -136,8 +131,8 @@ export default {
       isAutoSync,
       hasUrl,
       isTesting,
-      isUploading,
-      isDownloading,
+      isSyncing,
+      effectiveFrequency,
       frequencyList,
       syncOptionList,
       lastSyncTimeListsStr,
@@ -146,11 +141,8 @@ export default {
       handleTestConnection() {
         void runAction('webdav_test_connection', isTesting, window.i18n.t('setting__sync_webdav_test_success'))
       },
-      handleUploadSelected() {
-        void confirmAction(window.i18n.t('setting__sync_webdav_upload_selected_confirm'), 'webdav_upload_selected', isUploading, window.i18n.t('setting__sync_webdav_upload_success'))
-      },
-      handleDownloadSelected() {
-        void confirmAction(window.i18n.t('setting__sync_webdav_download_selected_confirm'), 'webdav_download_selected', isDownloading, window.i18n.t('setting__sync_webdav_download_success'))
+      handleSyncSelected() {
+        void confirmAction(window.i18n.t('setting__sync_webdav_sync_selected_confirm'), 'webdav_sync_selected', isSyncing, window.i18n.t('setting__sync_webdav_sync_success'))
       },
     }
   },

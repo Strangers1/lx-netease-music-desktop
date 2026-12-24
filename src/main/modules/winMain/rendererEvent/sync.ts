@@ -15,6 +15,7 @@ import {
   manualDownloadLists,
   manualDownloadSelected,
   manualDownloadSettingsAndApis,
+  manualSyncSelected,
   manualUploadLists,
   manualUploadSelected,
   manualUploadSettingsAndApis,
@@ -47,6 +48,7 @@ export default () => {
       case 'webdav_download_lists': return manualDownloadLists()
       case 'webdav_upload_settings_apis': return manualUploadSettingsAndApis()
       case 'webdav_download_settings_apis': return manualDownloadSettingsAndApis()
+      case 'webdav_sync_selected': return manualSyncSelected()
       case 'webdav_upload_selected': return manualUploadSelected()
       case 'webdav_download_selected': return manualDownloadSelected()
       case 'select_mode':

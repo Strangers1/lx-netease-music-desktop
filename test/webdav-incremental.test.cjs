@@ -272,11 +272,11 @@ const main = async() => {
   assert.ok(files.has('/LX_Music/playlists.json'), 'playlists.json uploaded')
   assert.ok(files.has('/LX_Music/settings.json'), 'settings.json uploaded')
   const uploadedSettings = JSON.parse(files.get('/LX_Music/settings.json').buffer.toString())
-  assert.deepEqual(
-    uploadedSettings.data['common.navStatus'],
-    { nav_top: true, nav_love: false, nav_my_playlist: true },
-    'cloud navStatus should only contain shared mobile/desktop keys'
-  )
+  assert.equal(uploadedSettings.data['common.navStatus'], undefined, 'navStatus should no longer sync')
+  assert.equal(uploadedSettings.data['common.langId'], undefined, 'langId should stay device-local')
+  assert.equal(uploadedSettings.data['player.togglePlayMethod'], undefined, 'play mode should stay device-local')
+  assert.equal(uploadedSettings.data['sync.webdav.syncLists'], undefined, 'sync option switches should stay device-local')
+  assert.equal(uploadedSettings.data['sync.webdav.syncThemes'], undefined, 'removed theme switch should not sync')
   assert.equal(uploadedSettings.data['player.playQuality'], 'hires', 'desktop flac24bit should map to mobile hires')
   assert.deepEqual(
     uploadedSettings.data['player.playQualityBySource'],
@@ -305,13 +305,21 @@ const main = async() => {
   const afterListSync = readSyncStateFile()
   assert.ok(JSON.stringify(afterListSync.parsed.syncState.listsBase).includes('song_2'), 'lists base updated after list change')
 
-  // 3. 只改设置：只同步 settings.json，不再重复上传 user_apis.json
+  // 3. 只改核心设置：只同步 settings.json，不再重复上传 user_apis.json
   resetCalls()
-  eventApp.update_config({ 'common.langId': 'en-us' })
+  eventApp.update_config({ 'player.isShowLyricTranslation': true })
   await waitAutoSync()
   assert.deepEqual(calls.upload, ['/LX_Music/settings.json'], 'settings-only change uploads only settings.json')
   assert.deepEqual(calls.download, ['/LX_Music/settings.json'], 'settings-only change downloads only settings.json')
   assert.deepEqual(calls.downloadBuffer, [], 'settings-only change does not touch zip files')
+
+  // 3.1 本地独立设置变化：不应触发任何自动同步请求
+  resetCalls()
+  eventApp.update_config({ 'common.langId': 'en-us' })
+  eventApp.update_config({ 'common.navStatus': { nav_top: false } })
+  eventApp.update_config({ 'player.togglePlayMethod': 'random' })
+  await waitAutoSync()
+  assertNoUnexpectedCalls({}, 'local-only settings change')
 
   // 4. 只改自定义音源：先读取云端做三方合并，只上传 user_apis.json；无变化再次触发应跳过上传
   resetCalls()
@@ -339,58 +347,15 @@ const main = async() => {
   assert.equal(calls.upload.length, 0, 'unchanged cookies should skip upload')
   assert.deepEqual(calls.download, ['/LX_Music/cookies.json'], 'unchanged cookie trigger only reads cookies.json')
 
-  // 6. 只改主题/字体：双向合并后上传 themes.zip；未变化时不重复上传
+  // 6. 已移除的主题/字体同步：即使旧开关仍为 true，修改主题也不会触发任何同步
   resetCalls()
   fs.mkdirSync(path.join(tempDataDir, 'fonts'), { recursive: true })
   fs.writeFileSync(path.join(tempDataDir, 'fonts', 'MyFont.ttf'), 'font-binary-content')
   state.themes.push({ id: 'custom_theme', name: 'Custom Theme' })
   eventApp.themes_changed()
   await waitAutoSync()
-  assert.deepEqual(calls.upload, ['/LX_Music/themes.zip'], 'theme change uploads themes.zip only')
-  assert.ok(calls.downloadBuffer.includes('/LX_Music/themes.zip'), 'theme sync reads remote themes.zip')
-  assert.ok(!calls.upload.includes('/LX_Music/images.zip'), 'empty local images should not upload images.zip')
-  const uploadedThemesZip = files.get('/LX_Music/themes.zip').buffer
-  const uploadedZip = await JSZip.loadAsync(uploadedThemesZip)
-  assert.ok(uploadedZip.file('themes.json'), 'uploaded themes.zip contains themes.json')
-  assert.ok(uploadedZip.file('fonts/MyFont.ttf'), 'uploaded themes.zip contains local font')
-  resetCalls()
-  eventApp.themes_changed()
-  await waitAutoSync()
-  assert.deepEqual(calls.upload, [], 'unchanged themes/images should not upload')
-  assert.deepEqual(calls.download, [], 'unchanged themes/images should not download json')
-  assert.ok(calls.downloadBuffer.includes('/LX_Music/themes.zip'), 'unchanged theme still compares remote themes.zip')
-  assert.ok(calls.downloadBuffer.includes('/LX_Music/images.zip'), 'unchanged theme still compares remote images.zip')
-
-  // 7. 手机端上传了新主题 zip：桌面端应下载合并并保留/应用双方主题后上传
-  resetCalls()
-  const remoteZip = new JSZip()
-  remoteZip.file('themes.json', JSON.stringify({
-    version: '3',
-    lastModified: Date.now(),
-    data: { themesData: [{ id: 'custom_theme', name: 'Custom Theme' }, { id: 'mobile_theme', name: 'Mobile Theme' }] },
-  }), { createFolders: false })
-  remoteZip.file('fonts/MyFont.ttf', Buffer.from('font-binary-content'), { createFolders: false })
-  const remoteZipBuffer = await remoteZip.generateAsync({ type: 'nodebuffer', compression: 'STORE', streamFiles: false })
-  putRemoteDirect('/LX_Music/themes.zip', remoteZipBuffer)
-  eventApp.themes_changed()
-  await waitAutoSync()
-  assert.deepEqual(calls.upload, [], 'remote theme change does not need re-upload when local already merged')
-  const mergedIdsLocal = state.themes.map(theme => theme.id).sort()
-  assert.deepEqual(mergedIdsLocal, ['custom_theme', 'mobile_theme'], 'merged themes applied to local state')
-  const mergedZip = await JSZip.loadAsync(files.get('/LX_Music/themes.zip').buffer)
-  const mergedMeta = JSON.parse(await mergedZip.file('themes.json').async('string'))
-  const mergedIds = mergedMeta.data.themesData.map(theme => theme.id).sort()
-  assert.deepEqual(mergedIds, ['custom_theme', 'mobile_theme'], 'merged zip preserves both local and remote themes')
-  assert.ok(mergedZip.file('fonts/MyFont.ttf'), 'merged zip preserves local font')
-
-  // 8. 再次触发无本地变更：读取云端 zip 比较内容后应跳过上传（不依赖 HEAD/PROPFIND 元信息）
-  resetCalls()
-  supportMeta = false
-  eventApp.themes_changed()
-  await waitAutoSync()
-  assert.deepEqual(calls.upload, [], 'unchanged zip content should skip upload without meta support')
-  assert.ok(calls.downloadBuffer.includes('/LX_Music/themes.zip'), 'themes sync still downloads zip for content merge')
-  supportMeta = true
+  assertNoUnexpectedCalls({}, 'removed theme sync')
+  assert.equal(files.has('/LX_Music/themes.zip'), false, 'themes.zip should not be created')
 
   // 9. 手机端更新 user_apis.json 后，桌面端只改设置不能覆盖手机端音源
   resetCalls()
@@ -414,7 +379,8 @@ const main = async() => {
   assert.equal(calls.download.filter(item => item === '/LX_Music/playlists.json').length, 1, 'playlists.json should be downloaded only once during manual download')
   assert.equal(state.userApis.list[0].id, 'mobile_api', 'manual download restores remote user apis')
   assert.ok(calls.download.includes('/LX_Music/cookies.json'), 'manual download reads cookies')
-  assert.ok(calls.downloadBuffer.includes('/LX_Music/themes.zip'), 'manual download reads themes zip')
+  assert.ok(!calls.downloadBuffer.includes('/LX_Music/themes.zip'), 'removed themes domain should not be downloaded')
+  assert.equal(calls.download.includes('/LX_Music/download-tasks.json'), false, 'removed download tasks domain should not be downloaded')
   assert.ok(calls.downloadBuffer.includes('/LX_Music/images.zip'), 'manual download reads images zip')
 
   // 10.1 关闭更新弹窗属于设备本地偏好：云端仍是旧值 true 时不会把本地 false 覆盖回去
@@ -494,57 +460,13 @@ const main = async() => {
   assert.equal(state.userApis.list[0].allowShowUpdateAlert, false, 'local popup switch stays off after remote script update')
   assert.deepEqual(calls.upload, [], 'adopting remote script change does not upload back')
 
-  // 10.5 下载任务改用独立文件同步，并从旧版 playlists.json 内嵌字段平滑迁移；删除可传播
+  // 10.5 已移除的下载任务同步：即使旧开关仍为 true，变更下载任务也不应触发同步
   resetCalls()
-  const makeTask = (id) => ({
-    id,
-    isComplate: false,
-    status: 'paused',
-    statusText: '',
-    downloaded: 0,
-    total: 100,
-    progress: 0,
-    speed: '',
-    writeQueue: 0,
-    createdAt: Date.now(),
-    isRemoteSynced: false,
-    metadata: {
-      musicInfo: { id, name: `Song ${id}`, singer: 'Singer', source: 'kw', interval: '03:00', meta: { songId: id, qualitys: [] } },
-      url: null,
-      quality: '320k',
-      ext: 'mp3',
-      fileName: `${id}.mp3`,
-      filePath: '',
-      isNeteaseCookieUrl: false,
-    },
-  })
-  state.downloadList = [makeTask('task_a')]
+  state.downloadList = [{ id: 'task_a' }]
   eventApp.emit('webdav_download_tasks_changed')
   await waitAutoSync()
-  assert.deepEqual(calls.upload, ['/LX_Music/download-tasks.json'], 'download task change uploads standalone download-tasks.json only')
-  const playlistsAfterTask = JSON.parse(files.get('/LX_Music/playlists.json').buffer.toString('utf8'))
-  assert.equal(playlistsAfterTask.downloadTasks, undefined, 'playlists.json no longer embeds downloadTasks')
-  assert.equal(JSON.parse(files.get('/LX_Music/download-tasks.json').buffer.toString('utf8')).data.downloadTasks[0].id, 'task_a')
-
-  resetCalls()
-  state.downloadList = []
-  eventApp.emit('webdav_download_tasks_changed')
-  await waitAutoSync()
-  assert.deepEqual(calls.upload, ['/LX_Music/download-tasks.json'], 'deleting all download tasks propagates via standalone empty file')
-  assert.deepEqual(JSON.parse(files.get('/LX_Music/download-tasks.json').buffer.toString('utf8')).data.downloadTasks, [], 'cloud download tasks cleared')
-  assert.equal(state.downloadList.length, 0, 'local download tasks stay cleared')
-
-  // 手机端新增下载任务：桌面端拉取到本地，不误删
-  resetCalls()
-  putRemoteDirect('/LX_Music/download-tasks.json', JSON.stringify({
-    version: '3',
-    lastModified: Date.now(),
-    data: { downloadTasks: [{ id: 'task_b', musicInfo: { id: 'task_b', name: 'Song task_b', singer: 'Singer', source: 'kw', interval: '03:00', meta: { songId: 'task_b', qualitys: [] } }, quality: '320k', status: 'paused', progress: { percent: 0, speed: '', downloaded: 0, total: 100 }, metadataStatus: { cover: 'pending', lyric: 'pending', tags: 'pending' }, createdAt: Date.now(), filePath: '', fileName: 'task_b.mp3' }] },
-  }))
-  eventApp.emit('webdav_download_tasks_changed')
-  await waitAutoSync()
-  assert.deepEqual(state.downloadList.map(task => task.id), ['task_b'], 'remote download task is adopted locally')
-  assert.equal(state.downloadList[0].isRemoteSynced, true, 'adopted download task is marked remote synced')
+  assertNoUnexpectedCalls({}, 'removed download tasks sync')
+  assert.equal(files.has('/LX_Music/download-tasks.json'), false, 'download-tasks.json should not be created')
 
   // 10.6 Cookie 只做非空并集：本地清空不会清空云端，另一端非空 Cookie 会补回本地
   resetCalls()
@@ -562,51 +484,33 @@ const main = async() => {
   assert.equal(mergedCloudCookies['common.wy_cookie'], 'MUSIC_U=mobile', 'cloud cookie is never cleared by local empty value')
   assert.equal(mergedCloudCookies['common.tx_cookie'], 'TX=pc', 'local non-empty cookie merges to cloud')
 
-  // 10.7 主题/字体的删除可传播到另一端的 themes.zip
+  // 10.7 主题删除不参与同步：本地删除主题不触碰云端 themes.zip
   resetCalls()
-  fs.rmSync(path.join(tempDataDir, 'fonts', 'MyFont.ttf'), { force: true })
-  state.themes = state.themes.filter(theme => theme.id !== 'mobile_theme')
+  state.themes = state.themes.filter(theme => theme.id !== 'custom_theme')
   eventApp.themes_changed()
   await waitAutoSync()
-  assert.deepEqual(calls.upload, ['/LX_Music/themes.zip'], 'deleted theme and font upload merged themes.zip')
-  const afterThemeDeleteZip = await JSZip.loadAsync(files.get('/LX_Music/themes.zip').buffer)
-  const afterThemeDeleteMeta = JSON.parse(await afterThemeDeleteZip.file('themes.json').async('string'))
-  assert.deepEqual(afterThemeDeleteMeta.data.themesData.map(theme => theme.id), ['custom_theme'], 'deleted theme is removed from cloud zip')
-  assert.equal(afterThemeDeleteZip.file('fonts/MyFont.ttf'), null, 'deleted font is removed from cloud zip')
+  assertNoUnexpectedCalls({}, 'removed theme deletion sync')
 
-  // 10.8 另一端删除剩余主题：本地也同步删除
-  resetCalls()
-  const emptyRemoteZip = new JSZip()
-  emptyRemoteZip.file('themes.json', JSON.stringify({ version: '3', lastModified: Date.now(), data: { themesData: [] } }), { createFolders: false })
-  putRemoteDirect('/LX_Music/themes.zip', await emptyRemoteZip.generateAsync({ type: 'nodebuffer', compression: 'STORE', streamFiles: false }))
-  eventApp.themes_changed()
-  await waitAutoSync()
-  assert.deepEqual(state.themes, [], 'remote theme deletion applies locally')
-  assert.deepEqual(calls.upload, [], 'empty remote and empty merged result skip redundant themes upload')
-
-  // 10.9 图片/背景图双向合并：新增合并、删除可传播
+  // 10.9 图片/背景图改为手动双向合并：新增合并、删除可传播
   resetCalls()
   fs.mkdirSync(path.join(tempDataDir, 'theme_images'), { recursive: true })
   fs.writeFileSync(path.join(tempDataDir, 'theme_images', 'pic.png'), 'pic-content')
-  eventApp.themes_changed()
-  await waitAutoSync()
-  assert.deepEqual(calls.upload, ['/LX_Music/images.zip'], 'local image addition uploads images.zip')
+  await webdavSync.manualSyncSelected()
+  assert.ok(calls.upload.includes('/LX_Music/images.zip'), 'manual sync uploads local image addition to images.zip')
   resetCalls()
   const remoteImagesZip = new JSZip()
   remoteImagesZip.file('manifest.json', JSON.stringify({ version: '3', lastModified: Date.now(), data: {} }), { createFolders: false })
   remoteImagesZip.file('theme_images/pic.png', Buffer.from('pic-content'), { createFolders: false })
   remoteImagesZip.file('backgrounds/bg.jpg', Buffer.from('bg-content'), { createFolders: false })
   putRemoteDirect('/LX_Music/images.zip', await remoteImagesZip.generateAsync({ type: 'nodebuffer', compression: 'STORE', streamFiles: false }))
-  eventApp.themes_changed()
-  await waitAutoSync()
+  await webdavSync.manualSyncSelected()
   assert.equal(fs.readFileSync(path.join(tempDataDir, 'backgrounds', 'bg.jpg'), 'utf8'), 'bg-content', 'remote image is applied locally')
-  assert.deepEqual(calls.upload, [], 'merged images already match cloud so no redundant upload')
+  assert.ok(!calls.upload.includes('/LX_Music/images.zip'), 'merged images already match cloud so no redundant images upload')
 
   resetCalls()
   fs.rmSync(path.join(tempDataDir, 'theme_images', 'pic.png'), { force: true })
-  eventApp.themes_changed()
-  await waitAutoSync()
-  assert.deepEqual(calls.upload, ['/LX_Music/images.zip'], 'local image deletion uploads merged images.zip without deleted file')
+  await webdavSync.manualSyncSelected()
+  assert.ok(calls.upload.includes('/LX_Music/images.zip'), 'manual sync uploads merged images.zip without deleted file')
   const afterImageDeleteZip = await JSZip.loadAsync(files.get('/LX_Music/images.zip').buffer)
   assert.equal(afterImageDeleteZip.file('theme_images/pic.png'), null, 'deleted image is removed from cloud zip')
   assert.ok(afterImageDeleteZip.file('backgrounds/bg.jpg'), 'remaining remote image stays in cloud zip')
@@ -623,10 +527,10 @@ const main = async() => {
   // 12. 同步状态持久化检查
   const finalState = readSyncStateFile()
   assert.ok(finalState.parsed.syncState.fingerprints['/LX_Music/user_apis.json'].hash, 'final sync state contains user apis fingerprint')
-  assert.ok(Array.isArray(finalState.parsed.syncState.themesBase), 'final sync state contains themes base')
-  assert.ok(finalState.parsed.syncState.fontsBase && typeof finalState.parsed.syncState.fontsBase === 'object', 'final sync state contains fonts base')
   assert.ok(finalState.parsed.syncState.imagesBase && typeof finalState.parsed.syncState.imagesBase === 'object', 'final sync state contains images base')
-  assert.ok(Array.isArray(finalState.parsed.syncState.downloadTasksBase), 'final sync state contains download tasks base')
+  assert.equal(finalState.parsed.syncState.themesBase, undefined, 'removed themes base should not be written')
+  assert.equal(finalState.parsed.syncState.fontsBase, undefined, 'removed fonts base should not be written')
+  assert.equal(finalState.parsed.syncState.downloadTasksBase, undefined, 'removed download tasks base should not be written')
 
   console.log(`WebDAV incremental sync tests passed. Assertions checked.`)
 }

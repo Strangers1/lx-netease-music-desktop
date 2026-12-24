@@ -2,6 +2,7 @@ const path = require('path')
 const { merge } = require('webpack-merge')
 const webpack = require('webpack')
 const CopyWebpackPlugin = require('copy-webpack-plugin')
+const TerserPlugin = require('terser-webpack-plugin')
 
 const baseConfig = require('./webpack.config.base')
 
@@ -45,6 +46,19 @@ module.exports = merge(baseConfig, {
     maxAssetSize: 1024 * 1024 * 20,
   },
   optimization: {
-    minimize: false,
+    minimize: true,
+    minimizer: [
+      new TerserPlugin({
+        parallel: true,
+        terserOptions: {
+          compress: {
+            drop_debugger: true,
+          },
+          format: {
+            comments: false,
+          },
+        },
+      }),
+    ],
   },
 })

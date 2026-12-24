@@ -113,6 +113,7 @@ type Tables = 'db_info'
 | 'music_url'
 | 'download_list'
 | 'dislike_list'
+| 'music_quality_cache'
 
 const tables = new Map<Tables, string>()
 
@@ -227,7 +228,15 @@ tables.set('dislike_list', `
     "meta" TEXT
   );
 `)
+tables.set('music_quality_cache', `
+  CREATE TABLE "music_quality_cache" (
+    "id" TEXT NOT NULL,
+    "types" TEXT NOT NULL,
+    "updatedAt" INTEGER NOT NULL,
+    PRIMARY KEY("id")
+  );
+`)
 
 export default tables
 
-export const DB_VERSION = '3'
+export const DB_VERSION = '4'

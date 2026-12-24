@@ -49,6 +49,14 @@ export class Event extends EventEmitter {
     this.emit('theme_change')
   }
 
+  themes_changed() {
+    this.emit('themes_changed')
+  }
+
+  user_apis_changed() {
+    this.emit('user_apis_changed')
+  }
+
   deeplink(link: string) {
     this.emit('deeplink', link)
   }

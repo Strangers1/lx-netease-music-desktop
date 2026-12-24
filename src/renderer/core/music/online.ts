@@ -1,15 +1,13 @@
 import { updateListMusics } from '@renderer/store/list/action'
 import { appSetting } from '@renderer/store/setting'
-import { qualityList } from '@renderer/store'
 import { playInfo } from '@renderer/store/player/state'
-import { toOldMusicInfo } from '@common/utils/tools'
-import { getQualityRank, hasQuality, isQualitySupportedByList, mergeQualityDetail } from '@common/utils/quality'
 import {
   saveLyric,
   saveMusicUrl,
   getMusicUrl as getStoreMusicUrl,
   registerNeteaseCookieMusicUrl,
 } from '@renderer/utils/ipc'
+import { requestMsg } from '@renderer/utils/message'
 import {
   buildLyricInfo,
   getPlayQuality,
@@ -21,45 +19,55 @@ import {
 } from './utils'
 import musicSdk from '@renderer/utils/musicSdk'
 import { wyVipType } from '@renderer/store/user/state'
+import { ensureMusicQualityDetail } from './qualityDetail'
+import {
+  getPlayableAudioCacheUrl,
+} from './audioCache'
 
-const qualityDetailFetched = new Set<string>()
-const qualityDetailFetching = new Map<string, Promise<void>>()
+const NETEASE_COOKIE_URL_TTL = 10 * 60_000
+const neteaseCookieMusicUrls = new Set<string>()
 
-const enrichMusicQuality = async(musicInfo: LX.Music.MusicInfoOnline, preferredQuality: LX.Quality) => {
-  if (!musicInfo?.meta || !preferredQuality) return
-  // 现有元数据没有目标档位时，按需向平台补全详情（失败不影响播放）
-  if (hasQuality(musicInfo.meta._qualitys, preferredQuality)) return
-  const preferredRank = getQualityRank(preferredQuality)
-  if (preferredRank <= getQualityRank('128k')) return
-  if (!isQualitySupportedByList(preferredQuality, qualityList.value?.[musicInfo.source])) return
-  const key = musicInfo.id
-  if (qualityDetailFetched.has(key)) return
-  let task = qualityDetailFetching.get(key)
-  if (!task) {
-    const getQualityDetail = (musicSdk as any)[musicInfo.source]?.getQualityDetail
-    if (!getQualityDetail) return
-    task = Promise.resolve()
-      .then(() => getQualityDetail(toOldMusicInfo(musicInfo)))
-      .then(({ types }: { types?: LX.Music.MusicQualityType[] }) => {
-        if (types?.length) qualityDetailFetched.add(key)
-        const changed = mergeQualityDetail(musicInfo, types)
-        if (changed) {
-          const listId = playInfo.playerListId
-          if (listId && listId != 'download') void updateListMusics([{ id: listId, musicInfo }])
-        }
-      })
-      .catch((err: any) => {
-        console.debug(`${musicInfo.source} quality detail enrich failed:`, err)
-      })
-      .finally(() => {
-        qualityDetailFetching.delete(key)
-      })
-    qualityDetailFetching.set(key, task)
-  }
-  await task
+interface NeteaseCookieMusicUrlEntry {
+  url: string
+  expiresAt: number
+  cookie: string
+}
+const neteaseCookieUrlCache = new Map<string, NeteaseCookieMusicUrlEntry>()
+
+const getNeteaseCookieCacheKey = (id: string, quality: LX.Quality) => `${id}|${quality}`
+
+const createAbortError = () => new Error(requestMsg.cancelRequest)
+
+const throwIfAborted = (signal?: AbortSignal) => {
+  if (signal?.aborted) throw createAbortError()
 }
 
-const neteaseCookieMusicUrls = new Set<string>()
+const awaitWithAbort = <T>(promise: Promise<T>, signal?: AbortSignal, onAbort?: () => void): Promise<T> => {
+  if (!signal) return promise
+  if (signal.aborted) {
+    onAbort?.()
+    promise.catch(() => {})
+    return Promise.reject(createAbortError())
+  }
+  return new Promise<T>((resolve, reject) => {
+    const handleAbort = () => {
+      onAbort?.()
+      reject(createAbortError())
+    }
+    signal.addEventListener('abort', handleAbort, { once: true })
+    promise.then(value => {
+      signal.removeEventListener('abort', handleAbort)
+      if (signal.aborted) {
+        reject(createAbortError())
+        return
+      }
+      resolve(value)
+    }, err => {
+      signal.removeEventListener('abort', handleAbort)
+      reject(err)
+    })
+  })
+}
 
 export const isNeteaseCookieMusicUrl = (url: string | null | undefined): boolean => {
   return !!url && neteaseCookieMusicUrls.has(url)
@@ -71,6 +79,34 @@ const markNeteaseCookieMusicUrl = (url: string) => {
   setTimeout(() => {
     neteaseCookieMusicUrls.delete(url)
   }, 15 * 60_000)
+}
+
+export const invalidateNeteaseCookieMusicUrl = (id: string) => {
+  if (!id) return
+  const prefix = `${id}|`
+  for (const key of neteaseCookieUrlCache.keys()) {
+    if (key.startsWith(prefix)) neteaseCookieUrlCache.delete(key)
+  }
+}
+
+const getCachedNeteaseCookieMusicUrl = (id: string, quality: LX.Quality, cookie: string): string | null => {
+  const key = getNeteaseCookieCacheKey(id, quality)
+  const entry = neteaseCookieUrlCache.get(key)
+  if (!entry) return null
+  if (Date.now() >= entry.expiresAt || entry.cookie !== cookie) {
+    neteaseCookieUrlCache.delete(key)
+    return null
+  }
+  markNeteaseCookieMusicUrl(entry.url)
+  return entry.url
+}
+
+const setCachedNeteaseCookieMusicUrl = (id: string, quality: LX.Quality, url: string, cookie: string) => {
+  neteaseCookieUrlCache.set(getNeteaseCookieCacheKey(id, quality), {
+    url,
+    expiresAt: Date.now() + NETEASE_COOKIE_URL_TTL,
+    cookie,
+  })
 }
 
 /* export const setMusicUrl = ({ musicInfo, type, url }: {
@@ -97,33 +133,62 @@ export const setPic = (datas: {
  */
 
 
-export const getMusicUrl = async({ musicInfo, quality, isRefresh, allowToggleSource = true, onToggleSource = () => {}, onQuality }: {
+export const getMusicUrl = async({ musicInfo, quality, isRefresh, allowToggleSource = true, onToggleSource = () => {}, onQuality, signal }: {
   musicInfo: LX.Music.MusicInfoOnline
   quality?: LX.Quality
   isRefresh: boolean
   allowToggleSource?: boolean
   onToggleSource?: (musicInfo?: LX.Music.MusicInfoOnline) => void
   onQuality?: (quality: LX.Quality) => void
+  signal?: AbortSignal
 }): Promise<string> => {
-  // if (!musicInfo._types[type]) {
-  //   // 兼容旧版酷我源搜索列表过滤128k音质的bug
-  //   if (!(musicInfo.source == 'kw' && type == '128k')) throw new Error('该歌曲没有可播放的音频')
-
-  //   // return Promise.reject(new Error('该歌曲没有可播放的音频'))
-  // }
+  throwIfAborted(signal)
   const preferredQuality = quality ?? getPlayQualityBySource(musicInfo)
-  if (!quality) await enrichMusicQuality(musicInfo, preferredQuality)
+  if (!quality) {
+    const changed = await ensureMusicQualityDetail(musicInfo, preferredQuality)
+    if (changed) {
+      const listId = playInfo.playerListId
+      if (listId && listId != 'download') void updateListMusics([{ id: listId, musicInfo }])
+    }
+  }
+  throwIfAborted(signal)
   const targetQuality = quality ?? getPlayQuality(preferredQuality, musicInfo)
   const hasWyCookie = musicInfo.source == 'wy' && !!appSetting['common.wy_cookie'].trim()
+  const wyCookie = hasWyCookie ? appSetting['common.wy_cookie'].trim() : ''
+
+  // 已写入本地缓存的歌曲直接通过自定义协议读取，跳过 URL 解析与平台接口
+  if (!isRefresh) {
+    const cachedAudioUrl = await getPlayableAudioCacheUrl(musicInfo.id, targetQuality)
+    throwIfAborted(signal)
+    if (cachedAudioUrl) {
+      onQuality?.(targetQuality)
+      return cachedAudioUrl
+    }
+  }
+
   const cachedUrl = await getStoreMusicUrl(musicInfo, targetQuality)
   if (cachedUrl && !isRefresh && !hasWyCookie) {
     onQuality?.(targetQuality)
     return cachedUrl
   }
 
+  // 网易云 Cookie URL 短时内存缓存（10 分钟），播放报错刷新时自动失效
+  if (hasWyCookie) {
+    if (isRefresh) {
+      invalidateNeteaseCookieMusicUrl(musicInfo.id)
+    } else {
+      const cachedCookieUrl = getCachedNeteaseCookieMusicUrl(musicInfo.id, targetQuality, wyCookie)
+      if (cachedCookieUrl) {
+        onQuality?.(targetQuality)
+        return cachedCookieUrl
+      }
+    }
+  }
+
   const getOnlineUrl = async() => {
-    return handleGetOnlineMusicUrl({ musicInfo, quality: targetQuality, onToggleSource, isRefresh, allowToggleSource })
+    return handleGetOnlineMusicUrl({ musicInfo, quality: targetQuality, onToggleSource, isRefresh, allowToggleSource, signal })
       .then(({ url, quality: resolvedQuality, musicInfo: targetMusicInfo, isFromCache }) => {
+        throwIfAborted(signal)
         if (targetMusicInfo.id != musicInfo.id && !isFromCache) void saveMusicUrl(targetMusicInfo, resolvedQuality, url)
         void saveMusicUrl(musicInfo, resolvedQuality, url)
         onQuality?.(resolvedQuality)
@@ -139,14 +204,26 @@ export const getMusicUrl = async({ musicInfo, quality, isRefresh, allowToggleSou
     if (shouldPreferApi) return getOnlineUrl()
 
     try {
-      const { url } = await musicSdk.wy.cookie.getMusicUrl(musicInfo, targetQuality).promise
+      throwIfAborted(signal)
+      const requestObj: any = musicSdk.wy.cookie.getMusicUrl(musicInfo, targetQuality)
+      const { url } = await awaitWithAbort<{ url?: string }>(
+        requestObj.promise,
+        signal,
+        () => {
+          requestObj?.canceleFn?.()
+          requestObj?.cancelHttp?.()
+        },
+      )
+      throwIfAborted(signal)
       if (url) {
         markNeteaseCookieMusicUrl(url)
+        setCachedNeteaseCookieMusicUrl(musicInfo.id, targetQuality, url, wyCookie)
         void saveMusicUrl(musicInfo, targetQuality, url)
         onQuality?.(targetQuality)
         return url
       }
     } catch (err) {
+      if (signal?.aborted) throw createAbortError()
       console.log('Get wy music url with cookie failed, fallback to api', err)
     }
   }

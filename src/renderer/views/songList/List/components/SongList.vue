@@ -4,7 +4,7 @@
       <ul>
         <li v-for="item in props.listInfo.list" :key="item.id" :class="$style.item" @click="toDetail(item)">
           <div :class="$style.image">
-            <img :class="$style.img" loading="lazy" decoding="async" :src="item.img">
+            <music-cover :class="$style.img" :src="item.img" :source="item.source" />
           </div>
           <div :class="$style.desc">
             <h4>{{ item.name }}</h4>
@@ -37,6 +37,7 @@
 import { ref } from '@common/utils/vueTools'
 import type { ListInfo, ListInfoItem } from '@renderer/store/songList/state'
 import { useRoute, useRouter } from '@common/utils/vueRouter'
+import MusicCover from '@renderer/components/material/MusicCover/index.vue'
 
 
 const props = withDefaults(defineProps<{
@@ -123,9 +124,15 @@ defineExpose({
   // padding: 10px;
   margin-bottom: 20px;
   cursor: pointer;
-  transition: opacity @transition-normal;
+  transition: transform @transition-normal;
   &:hover {
-    opacity: .7;
+    transform: translateY(-2px);
+    .image {
+      box-shadow: 0 5px 14px rgba(0, 0, 0, .22);
+    }
+    .img {
+      transform: scale(1.06);
+    }
   }
 }
 .image {
@@ -138,6 +145,7 @@ defineExpose({
   overflow: hidden;
   opacity: .9;
   aspect-ratio: 1 / 1;
+  transition: box-shadow @transition-normal;
 
   box-shadow: 0 0 2px 0 rgba(0,0,0,.2);
 }
@@ -145,6 +153,7 @@ defineExpose({
   width: 100%;
   height: 100%;
   object-fit: cover;
+  transition: transform @transition-normal;
 }
 
 .desc {

@@ -1,5 +1,4 @@
-/* eslint-disable @typescript-eslint/no-var-requires */
-// import Vue from 'vue'
+// 路由页面按需加载：首屏只加载搜索页，减少 renderer.js 初始解析与执行成本
 import { createRouter, createWebHashHistory } from 'vue-router'
 
 
@@ -9,7 +8,7 @@ const router = createRouter({
     {
       path: '/search',
       name: 'Search',
-      component: require('./views/Search/index.vue').default,
+      component: async() => import('./views/Search/index.vue'),
       meta: {
         name: 'Search',
       },
@@ -17,7 +16,7 @@ const router = createRouter({
     {
       path: '/songList/list',
       name: 'SongList',
-      component: require('./views/songList/List/index.vue').default,
+      component: async() => import('./views/songList/List/index.vue'),
       meta: {
         name: 'SongList',
       },
@@ -25,7 +24,7 @@ const router = createRouter({
     {
       path: '/songList/detail',
       name: 'SongListDetail',
-      component: require('./views/songList/Detail/index.vue').default,
+      component: async() => import('./views/songList/Detail/index.vue'),
       meta: {
         name: 'SongList',
       },
@@ -33,7 +32,7 @@ const router = createRouter({
     {
       path: '/leaderboard',
       name: 'Leaderboard',
-      component: require('./views/Leaderboard/index.vue').default,
+      component: async() => import('./views/Leaderboard/index.vue'),
       meta: {
         name: 'Leaderboard',
       },
@@ -41,7 +40,7 @@ const router = createRouter({
     {
       path: '/netease/playlists',
       name: 'NeteasePlaylists',
-      component: require('./views/Netease/MyPlaylists.vue').default,
+      component: async() => import('./views/Netease/MyPlaylists.vue'),
       meta: {
         name: 'NeteasePlaylists',
       },
@@ -49,7 +48,7 @@ const router = createRouter({
     {
       path: '/netease/daily',
       name: 'NeteaseDaily',
-      component: require('./views/Netease/Daily.vue').default,
+      component: async() => import('./views/Netease/Daily.vue'),
       meta: {
         name: 'NeteaseDaily',
       },
@@ -57,7 +56,7 @@ const router = createRouter({
     {
       path: '/netease/followed-artists',
       name: 'NeteaseFollowedArtists',
-      component: require('./views/Netease/FollowedArtists.vue').default,
+      component: async() => import('./views/Netease/FollowedArtists.vue'),
       meta: {
         name: 'NeteaseFollowedArtists',
       },
@@ -65,7 +64,7 @@ const router = createRouter({
     {
       path: '/netease/subscribed-albums',
       name: 'NeteaseSubscribedAlbums',
-      component: require('./views/Netease/SubscribedAlbums.vue').default,
+      component: async() => import('./views/Netease/SubscribedAlbums.vue'),
       meta: {
         name: 'NeteaseSubscribedAlbums',
       },
@@ -73,7 +72,7 @@ const router = createRouter({
     {
       path: '/netease/artist',
       name: 'NeteaseArtistDetail',
-      component: require('./views/Netease/ArtistDetail.vue').default,
+      component: async() => import('./views/Netease/ArtistDetail.vue'),
       meta: {
         name: 'NeteaseArtistDetail',
       },
@@ -81,7 +80,7 @@ const router = createRouter({
     {
       path: '/netease/album',
       name: 'NeteaseAlbumDetail',
-      component: require('./views/Netease/AlbumDetail.vue').default,
+      component: async() => import('./views/Netease/AlbumDetail.vue'),
       meta: {
         name: 'NeteaseAlbumDetail',
       },
@@ -89,7 +88,7 @@ const router = createRouter({
     {
       path: '/list',
       name: 'List',
-      component: require('./views/List/index.vue').default,
+      component: async() => import('./views/List/index.vue'),
       meta: {
         name: 'List',
       },
@@ -97,7 +96,7 @@ const router = createRouter({
     {
       path: '/download',
       name: 'Download',
-      component: require('./views/Download/index.vue').default,
+      component: async() => import('./views/Download/index.vue'),
       meta: {
         name: 'Download',
       },
@@ -105,7 +104,7 @@ const router = createRouter({
     {
       path: '/setting',
       name: 'Setting',
-      component: require('./views/Setting/index.vue').default,
+      component: async() => import('./views/Setting/index.vue'),
       meta: {
         name: 'Setting',
       },

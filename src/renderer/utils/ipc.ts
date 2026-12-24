@@ -655,6 +655,21 @@ export const saveMusicUrl = async(musicInfo: LX.Music.MusicInfo, type: LX.Qualit
     url,
   })
 }
+export const getMusicQualityCache = async(ids: string[]): Promise<Record<string, LX.Music.MusicQualityType[]>> => {
+  return rendererInvoke<string[], Record<string, LX.Music.MusicQualityType[]>>(WIN_MAIN_RENDERER_EVENT_NAME.get_music_quality_cache, ids)
+}
+export const saveMusicQualityCache = async(id: string, types: LX.Music.MusicQualityType[]) => {
+  await rendererInvoke(WIN_MAIN_RENDERER_EVENT_NAME.save_music_quality_cache, { id, types })
+}
+export const getAudioCacheUrl = async(id: string, quality: LX.Quality): Promise<string> => {
+  return rendererInvoke<{ id: string, quality: LX.Quality }, string>(WIN_MAIN_RENDERER_EVENT_NAME.get_audio_cache_url, { id, quality })
+}
+export const cacheAudioFile = async(id: string, quality: LX.Quality, url: string, isNeteaseCookie?: boolean) => {
+  await rendererInvoke(WIN_MAIN_RENDERER_EVENT_NAME.cache_audio_file, { id, quality, url, isNeteaseCookie })
+}
+export const invalidateAudioCache = async(id: string, quality?: LX.Quality) => {
+  await rendererInvoke(WIN_MAIN_RENDERER_EVENT_NAME.invalidate_audio_cache, { id, quality })
+}
 export const registerNeteaseCookieMusicUrl = (url: string) => {
   rendererSend<string>(WIN_MAIN_RENDERER_EVENT_NAME.register_netease_cookie_music_url, url)
 }

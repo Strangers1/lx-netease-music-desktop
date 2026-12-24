@@ -36,49 +36,51 @@
           />
         </div>
         <div ref="dom_scrollList" :class="$style.scrollBox" @scroll.passive="handleListScroll">
-          <ul v-if="playList_.length" ref="dom_list" :class="$style.list">
+          <ul v-if="isShowPopup && playList_.length" ref="dom_list" :class="$style.list">
+            <li v-if="topSpacerHeight > 0" :class="$style.spacer" :style="{ height: `${topSpacerHeight}px` }" aria-hidden="true" />
             <li
-              v-for="(item, index) in playList_" :key="item.id + index" :data-index="index"
+              v-for="row in visibleRows" :key="row.item.id + row.index" :data-index="row.index"
               :class="[
                 $style.listItem,
-                { [$style.active]: index == playInfo.playerPlayIndex },
-                { [$style.dragging]: dragState.index === index },
-                { [$style.shifting]: dragState.offsetMap[index] != null && dragState.index !== index },
+                { [$style.active]: row.index == playInfo.playerPlayIndex },
+                { [$style.dragging]: dragState.index === row.index },
+                { [$style.shifting]: dragState.offsetMap[row.index] != null && dragState.index !== row.index },
               ]"
-              :style="shiftStyle(index)"
-              :aria-label="item.name"
-              @dblclick="handlePlay(index)"
-              @pointerdown="handlePointerDown($event, index)"
+              :style="shiftStyle(row.index)"
+              :aria-label="row.item.name"
+              @dblclick="handlePlay(row.index)"
+              @pointerdown="handlePointerDown($event, row.index)"
             >
-              <span v-if="isEditable" :class="$style.dragHandle" @pointerdown.stop="handlePointerDown($event, index)">
+              <span v-if="isEditable" :class="$style.dragHandle" @pointerdown.stop="handlePointerDown($event, row.index)">
                 <svg version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" viewBox="0 0 24 24">
                   <path fill="currentColor" d="M8 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm8-14a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4z" />
                 </svg>
               </span>
-              <span :class="$style.listIndex">{{ index + 1 }}</span>
-              <img v-if="itemPic(item)" loading="lazy" :class="$style.listPic" :src="itemPic(item)" :alt="item.name" @error="handlePicError">
+              <span :class="$style.listIndex">{{ row.index + 1 }}</span>
+              <img v-if="itemPic(row.item)" loading="lazy" :class="$style.listPic" :src="itemPic(row.item)" :alt="row.item.name" @error="handlePicError">
               <span v-else :class="$style.listPic" aria-hidden="true"></span>
               <div :class="$style.listInfo">
                 <div :class="$style.listNameRow">
-                  <span :class="$style.listName">{{ item.name }}</span>
+                  <span :class="$style.listName">{{ row.item.name }}</span>
                   <span
-                    v-if="item.music?.source != 'local' && item.qualityTag.quality"
+                    v-if="row.item.music?.source != 'local' && row.item.qualityTag.quality"
                     class="no-select badge"
-                    :class="[item.qualityTag.className, $style.listQualityBadge]"
-                  >{{ item.qualityTag.label }}</span>
+                    :class="[row.item.qualityTag.className, $style.listQualityBadge]"
+                  >{{ row.item.qualityTag.label }}</span>
                 </div>
-                <span :class="$style.listSinger">{{ item.singer }}</span>
+                <span :class="$style.listSinger">{{ row.item.singer }}</span>
               </div>
-              <span :class="$style.listTime">{{ item.interval || '--/--' }}</span>
-              <button v-if="isEditable" type="button" :class="$style.listRemove" :aria-label="$t('player__play_list_remove')" @click.stop="handleRemove(item, index)">
+              <span :class="$style.listTime">{{ row.item.interval || '--/--' }}</span>
+              <button v-if="isEditable" type="button" :class="$style.listRemove" :aria-label="$t('player__play_list_remove')" @click.stop="handleRemove(row.item, row.index)">
                 <svg version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" viewBox="0 0 24 24">
                   <path fill="currentColor" d="M19 6.41 17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
                 </svg>
               </button>
             </li>
+            <li v-if="bottomSpacerHeight > 0" :class="$style.spacer" :style="{ height: `${bottomSpacerHeight}px` }" aria-hidden="true" />
           </ul>
         </div>
-        <div v-if="!playList_.length" :class="$style.empty">{{ $t('player__play_list_empty') }}</div>
+        <div v-if="isShowPopup && !playList_.length" :class="$style.empty">{{ $t('player__play_list_empty') }}</div>
       </div>
     </base-popup>
   </div>
@@ -100,6 +102,9 @@ import { getQualityTag } from '@renderer/utils/quality'
 
 const playlistPicCache = new Map()
 const playlistPicFetching = new Map()
+const LIST_ITEM_HEIGHT = 46
+const LIST_OVERSCAN = 6
+const LIST_PIC_MARGIN = 160
 const getPlaylistPicKey = musicInfo => `${musicInfo?.source || ''}_${musicInfo?.id || ''}`
 
 // 列表项封面按需拉取并缓存，避免整张歌单一次性请求所有封面
@@ -145,10 +150,49 @@ export default {
     const dom_list = ref(null)
     const dom_scrollList = ref(null)
     const list = ref([])
+    const viewportHeight = ref(0)
+    const scrollTop = ref(0)
 
     const isEditable = computed(() => !!playInfo.playerListId && playInfo.playerListId != LIST_IDS.DOWNLOAD)
     const playList_ = computed(() => list.value ?? [])
     const listLength = computed(() => (list.value ?? []).length)
+
+    const dragState = reactive({
+      active: false,
+      index: -1,
+      targetIndex: -1,
+      startY: 0,
+      currentY: 0,
+      itemHeight: LIST_ITEM_HEIGHT,
+      offsetMap: {},
+    })
+
+    // 播放列表仅渲染可视窗口内的行（+ 少量预渲染行），避免关闭弹层时仍常驻全部封面/DOM
+    const visibleRange = computed(() => {
+      const total = listLength.value
+      if (!isShowPopup.value || !total) return { start: 0, end: 0 }
+      const height = viewportHeight.value || 420
+      let start = Math.max(0, Math.floor(scrollTop.value / LIST_ITEM_HEIGHT) - LIST_OVERSCAN)
+      let end = Math.min(total, Math.ceil((scrollTop.value + height) / LIST_ITEM_HEIGHT) + LIST_OVERSCAN)
+      // 拖拽时被拖行必须始终保留在 DOM 中（即使自动滚动到远处）
+      if (dragState.active && dragState.index >= 0) {
+        start = Math.min(start, dragState.index)
+        end = Math.max(end, dragState.index + 1)
+      }
+      if (start >= end) return { start: 0, end: 0 }
+      return { start, end }
+    })
+    const visibleRows = computed(() => {
+      const { start, end } = visibleRange.value
+      const rows = []
+      for (let index = start; index < end; index++) {
+        const item = list.value[index]
+        if (item) rows.push({ item, index })
+      }
+      return rows
+    })
+    const topSpacerHeight = computed(() => visibleRange.value.start * LIST_ITEM_HEIGHT)
+    const bottomSpacerHeight = computed(() => Math.max(0, listLength.value - visibleRange.value.end) * LIST_ITEM_HEIGHT)
 
     const mapListItem = item => {
       const music = item?.metadata?.musicInfo ?? item
@@ -208,32 +252,44 @@ export default {
       queuedPicKeys.clear()
     }
 
+    const updateScrollMetrics = () => {
+      const scrollEl = dom_scrollList.value
+      if (!scrollEl) return
+      viewportHeight.value = scrollEl.clientHeight
+      scrollTop.value = scrollEl.scrollTop
+    }
+
     const loadVisiblePics = () => {
       if (!isShowPopup.value) return
-      const scrollEl = dom_scrollList.value
-      const ul = dom_list.value
-      if (!scrollEl || !ul) return
-      const rect = scrollEl.getBoundingClientRect()
-      const rows = ul.children
       const items = list.value
-      const margin = 160
-      for (let index = 0; index < rows.length; index++) {
-        const rowRect = rows[index].getBoundingClientRect()
-        if (rowRect.bottom < rect.top - margin || rowRect.top > rect.bottom + margin) continue
+      if (!items.length) return
+      updateScrollMetrics()
+      const height = viewportHeight.value || 420
+      const start = Math.max(0, Math.floor((scrollTop.value - LIST_PIC_MARGIN) / LIST_ITEM_HEIGHT))
+      const end = Math.min(items.length, Math.ceil((scrollTop.value + height + LIST_PIC_MARGIN) / LIST_ITEM_HEIGHT))
+      for (let index = start; index < end; index++) {
         const item = items[index]
-        if (!item) continue
-        queuePicLoad(item)
+        if (item) queuePicLoad(item)
       }
     }
 
     let picScrollRaf = null
     const handleListScroll = () => {
+      updateScrollMetrics()
       if (picScrollRaf != null) return
       picScrollRaf = requestAnimationFrame(() => {
         picScrollRaf = null
         loadVisiblePics()
       })
     }
+
+    watch(isShowPopup, (visible) => {
+      if (!visible) {
+        resetPicQueue()
+        viewportHeight.value = 0
+        scrollTop.value = 0
+      }
+    })
 
     const refreshList = async() => {
       const listId = playInfo.playerListId
@@ -255,6 +311,7 @@ export default {
       }
       if (isShowPopup.value) {
         await nextTick()
+        updateScrollMetrics()
         loadVisiblePics()
       }
     }
@@ -264,16 +321,17 @@ export default {
 
     const scrollToCurrent = () => {
       const scrollEl = dom_scrollList.value
-      const ul = dom_list.value
-      if (!scrollEl || !ul) return
+      if (!scrollEl) return
       const index = Number(playInfo.playerPlayIndex)
-      if (!Number.isInteger(index) || index < 0 || index >= ul.children.length) return
-      const row = ul.children[index]
-      const rowTop = row.offsetTop
-      const rowHeight = row.offsetHeight || 46
-      const centeredTop = rowTop - Math.max(0, (scrollEl.clientHeight - rowHeight) / 2)
-      const maxScrollTop = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight)
+      if (!Number.isInteger(index) || index < 0 || index >= listLength.value) return
+      const clientHeight = scrollEl.clientHeight
+      const rowTop = index * LIST_ITEM_HEIGHT
+      const centeredTop = rowTop - Math.max(0, (clientHeight - LIST_ITEM_HEIGHT) / 2)
+      // ul 底部有 6px 内边距，总高度为 行数 * 行高 + 6
+      const totalHeight = listLength.value * LIST_ITEM_HEIGHT + 6
+      const maxScrollTop = Math.max(0, totalHeight - clientHeight)
       scrollEl.scrollTop = Math.max(0, Math.min(centeredTop, maxScrollTop))
+      updateScrollMetrics()
     }
 
     let leaveTimer = null
@@ -379,15 +437,6 @@ export default {
      * 拖拽排序：Pointer Events，垂直单列，实时让位（live reordering），
      * 松手提交（把最终顺序一次性写入列表，避免拖动过程中反复落库）。
      * ------------------------------------------------------------------ */
-    const dragState = reactive({
-      active: false,
-      index: -1,
-      targetIndex: -1,
-      startY: 0,
-      currentY: 0,
-      itemHeight: 46,
-      offsetMap: {},
-    })
     // 自动滚动（拖到列表可视区上下边缘时，容器逐帧滚动并让被拖行继续跟随指针）
     const scrollEdge = 48
     const scrollStep = 12
@@ -416,12 +465,10 @@ export default {
       const offsetMap = {}
       const from = dragState.index
       const to = target
-      if (from !== to) {
-        for (let i = 0; i < length; i++) {
-          if (i === from) continue
-          if (from < to && i > from && i <= to) offsetMap[i] = -rowH
-          else if (from > to && i >= to && i < from) offsetMap[i] = rowH
-        }
+      if (from < to) {
+        for (let i = from + 1; i <= to; i++) offsetMap[i] = -rowH
+      } else if (from > to) {
+        for (let i = to; i < from; i++) offsetMap[i] = rowH
       }
       dragState.offsetMap = offsetMap
     }
@@ -432,7 +479,8 @@ export default {
         dragState.rowStyles = styles
         return
       }
-      for (let i = 0; i < listLength.value; i++) {
+      // 仅计算当前渲染窗口内的行，避免长列表拖动时每次指针移动都遍历全量歌曲
+      for (const { index: i } of visibleRows.value) {
         // 被拖行跟随指针移动
         if (i === dragState.index) {
           styles[i] = {
@@ -486,6 +534,7 @@ export default {
         return
       }
       // 滚动后行相对视口移动，等价于指针反向移动了 -moved，保持被拖行贴住指针
+      updateScrollMetrics()
       dragState.startY -= moved
       updateTargetFromPointer()
       computeStyles()
@@ -602,6 +651,9 @@ export default {
       dom_save_input,
       playList_,
       listLength,
+      visibleRows,
+      topSpacerHeight,
+      bottomSpacerHeight,
       isEditable,
       playInfo,
       dragState,
@@ -795,6 +847,12 @@ export default {
   padding: 0 6px 6px;
   position: relative;
 
+  .spacer {
+    height: 0;
+    margin: 0;
+    padding: 0;
+    pointer-events: none;
+  }
 
   .listItem {
     display: flex;

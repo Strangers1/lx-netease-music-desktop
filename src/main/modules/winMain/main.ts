@@ -7,6 +7,7 @@ import { getProxy, openDevTools as handleOpenDevTools } from '@main/utils'
 import { mainSend } from '@common/mainIpc'
 import { sendFocus, sendTaskbarButtonClick } from './rendererEvent'
 import { encodePath } from '@common/utils/electron'
+import { registerAudioCacheProtocol, clearAudioCache, getAudioCacheSize } from './audioCache'
 
 let browserWindow: Electron.BrowserWindow | null = null
 const neteaseCookieMusicUrls = new Set<string>()
@@ -21,7 +22,7 @@ export const registerNeteaseCookieMusicUrl = (url: string) => {
   neteaseCookieMusicUrls.add(normalizedUrl)
   setTimeout(() => {
     neteaseCookieMusicUrls.delete(normalizedUrl)
-  }, 15 * 60_000)
+  }, 60 * 60_000)
 }
 
 const setNeteaseMusicRequestHeaders = (ses: Electron.Session) => {
@@ -108,6 +109,7 @@ export const createWindow = () => {
   const proxy = getProxy()
   setSesProxy(ses, proxy?.host, proxy?.port)
   setNeteaseMusicRequestHeaders(ses)
+  registerAudioCacheProtocol(ses)
 
   /**
    * Initial window options
@@ -308,12 +310,19 @@ export const setThumbnailClip = (region: Electron.Rectangle) => {
 
 export const clearCache = async() => {
   if (!browserWindow) throw new Error('main window is undefined')
-  await browserWindow.webContents.session.clearCache()
+  await Promise.all([
+    browserWindow.webContents.session.clearCache(),
+    clearAudioCache(),
+  ])
 }
 
 export const getCacheSize = async() => {
   if (!browserWindow) throw new Error('main window is undefined')
-  return browserWindow.webContents.session.getCacheSize()
+  const [sessionSize, audioSize] = await Promise.all([
+    browserWindow.webContents.session.getCacheSize(),
+    getAudioCacheSize(),
+  ])
+  return sessionSize + audioSize
 }
 
 export const getWebContents = (): Electron.WebContents => {

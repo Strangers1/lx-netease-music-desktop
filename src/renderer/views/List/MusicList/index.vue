@@ -25,7 +25,7 @@
       <base-virtualized-list
         v-if="actionButtonsVisible" ref="listRef" v-slot="{ item, index }" :list="list" key-name="id"
         :item-height="listItemHeight" container-class="scroll" content-class="list"
-        @scroll="saveListPosition" @contextmenu.capture="handleListRightClick"
+        @scroll="saveListPosition" @visible-change="handleVisibleChange" @contextmenu.capture="handleListRightClick"
       >
         <div
           class="list-item" :class="[{ [$style.active]: playerInfo.isPlayList && playerInfo.playIndex === index }, { selected: selectedIndex == index || rightClickSelectedIndex == index }, { active: selectedList.includes(item) }, { disabled: !assertApiSupport(item.source) }]"
@@ -69,7 +69,7 @@
       <base-virtualized-list
         v-else ref="listRef" v-slot="{ item, index }" :list="list" key-name="id"
         :item-height="listItemHeight" container-class="scroll" content-class="list"
-        @scroll="saveListPosition" @contextmenu.capture="handleListRightClick"
+        @scroll="saveListPosition" @visible-change="handleVisibleChange" @contextmenu.capture="handleListRightClick"
       >
         <div
           class="list-item"
@@ -147,8 +147,11 @@ import useSearch from './useSearch'
 import useListScroll from './useListScroll'
 import useMusicToggle from './useMusicToggle'
 import { useRouter } from '@common/utils/vueRouter'
-import { getQualityTag } from '@renderer/utils/quality'
+import { ref } from '@common/utils/vueTools'
+import { getQualityTag as getRawQualityTag } from '@renderer/utils/quality'
 import { getMusicAlbum, getMusicArtists } from '@renderer/utils/musicLinks'
+import { prefetchVisibleMusicQuality } from '@renderer/core/music/qualityDetail'
+import { updateListMusics } from '@renderer/store/list/action'
 export default {
   name: 'MusicList',
   components: {
@@ -281,6 +284,19 @@ export default {
 
     const { saveListPosition, restoreScroll } = useListScroll({ props, listRef, list, handleRestoreScroll })
 
+    const qualityRevision = ref(0)
+    const getQualityTag = (item) => {
+      qualityRevision.value
+      return getRawQualityTag(item)
+    }
+    const handleVisibleChange = ({ startIndex, endIndex }) => {
+      const visibleList = list.value.slice(startIndex, endIndex)
+      prefetchVisibleMusicQuality(visibleList, (item) => {
+        void updateListMusics([{ id: props.listId, musicInfo: item }])
+        qualityRevision.value++
+      })
+    }
+
 
     const handleListItemClick = (event, index) => {
       if (rightClickSelectedIndex.value > -1) return
@@ -393,6 +409,7 @@ export default {
       openArtist,
       openAlbum,
       getQualityTag,
+      handleVisibleChange,
 
       isShowSearchBar,
       searchList,

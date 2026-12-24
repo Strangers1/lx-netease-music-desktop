@@ -1,4 +1,4 @@
-import { app } from 'electron'
+import { app, protocol } from 'electron'
 import './utils/logInit'
 import '@common/error'
 import {
@@ -14,6 +14,18 @@ import { initAppSetting } from '@main/app'
 import registerModules from '@main/modules'
 
 // 初始化应用
+protocol.registerSchemesAsPrivileged([{
+  scheme: 'lx-audio',
+  privileges: {
+    standard: true,
+    secure: true,
+    supportFetchAPI: true,
+    stream: true,
+    corsEnabled: true,
+    bypassCSP: true,
+  },
+}])
+
 const init = () => {
   console.log('init')
   void initAppSetting().then(() => {

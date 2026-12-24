@@ -13,7 +13,11 @@ import {
   removePlayedList,
 } from '@renderer/store/player/action'
 import { appSetting } from '@renderer/store/setting'
-import { getMusicUrl, getPicPath, getLyricInfo } from '../music/index'
+import { getMusicUrl, getPicPath, getLyricInfo, isNeteaseCookieMusicUrl } from '../music/index'
+import {
+  clearPendingAudioCacheTask,
+  setPendingAudioCacheTask,
+} from '../music/audioCache'
 import { filterList } from './utils'
 import { requestMsg } from '@renderer/utils/message'
 import { getRandom } from '@renderer/utils/index'
@@ -140,6 +144,16 @@ export const setMusicUrl = (musicInfo: LX.Music.MusicInfo | LX.Download.ListItem
     console.log('[play url]', url)
     if (resolvedQuality && musicInfo.id == playMusicInfo.musicInfo?.id) {
       playedMusicQuality.value = { id: musicInfo.id, quality: resolvedQuality }
+    }
+    if (!('progress' in musicInfo) && musicInfo.source != 'local' && resolvedQuality && !url.startsWith('lx-audio://')) {
+      setPendingAudioCacheTask({
+        id: musicInfo.id,
+        quality: resolvedQuality,
+        url,
+        isNeteaseCookie: isNeteaseCookieMusicUrl(url),
+      })
+    } else {
+      clearPendingAudioCacheTask()
     }
     setResource(url)
   }).catch((err: any) => {

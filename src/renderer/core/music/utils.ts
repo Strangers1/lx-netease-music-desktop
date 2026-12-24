@@ -247,19 +247,34 @@ export const getPlayQuality = (highQuality: LX.Quality, musicInfo: LX.Music.Musi
   return type
 }
 
-export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggleSource, isRefresh, retryedSource = [] }: {
+const createCancelError = () => new Error(requestMsg.cancelRequest)
+const throwIfAborted = (signal?: AbortSignal) => {
+  if (signal?.aborted) throw createCancelError()
+}
+
+const cancelRequestObj = (requestObj: any) => {
+  try {
+    requestObj?.cancelHttp?.()
+    requestObj?.canceleFn?.()
+  } catch {}
+}
+
+export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggleSource, isRefresh, retryedSource = [], signal }: {
   musicInfos: LX.Music.MusicInfoOnline[]
   quality?: LX.Quality
   onToggleSource: (musicInfo?: LX.Music.MusicInfoOnline) => void
   isRefresh: boolean
   retryedSource?: LX.OnlineSource[]
+  signal?: AbortSignal
 }): Promise<{
   url: string
   musicInfo: LX.Music.MusicInfoOnline
   quality: LX.Quality
   isFromCache: boolean
 }> => {
+  throwIfAborted(signal)
   if (!await window.lx.apiInitPromise[0]) throw new Error('source init failed')
+  throwIfAborted(signal)
 
   let musicInfo: LX.Music.MusicInfoOnline | null = null
   let itemQuality: LX.Quality | null = null
@@ -280,58 +295,123 @@ export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggl
 
   const cachedUrl = await getStoreMusicUrl(musicInfo, itemQuality)
   if (cachedUrl && !isRefresh) return { url: cachedUrl, musicInfo, quality: itemQuality, isFromCache: true }
+  throwIfAborted(signal)
 
-  let reqPromise
+  let reqObj: any
   try {
-    reqPromise = musicSdk[musicInfo.source].getMusicUrl(toOldMusicInfo(musicInfo), itemQuality).promise
+    reqObj = musicSdk[musicInfo.source].getMusicUrl(toOldMusicInfo(musicInfo), itemQuality)
   } catch (err: any) {
-    reqPromise = Promise.reject(err)
+    reqObj = null
   }
+  if (!reqObj?.promise) throw new Error('get music url failed')
+  const promise = new Promise<any>((resolve, reject) => {
+    if (!signal) {
+      reqObj.promise.then(resolve, reject)
+      return
+    }
+    if (signal.aborted) {
+      cancelRequestObj(reqObj)
+      reject(createCancelError())
+      return
+    }
+    const handleAbort = () => {
+      cancelRequestObj(reqObj)
+      reject(createCancelError())
+    }
+    signal.addEventListener('abort', handleAbort, { once: true })
+    reqObj.promise.then((res: any) => {
+      signal.removeEventListener('abort', handleAbort)
+      if (signal.aborted) {
+        reject(createCancelError())
+        return
+      }
+      resolve(res)
+    }, (err: any) => {
+      signal.removeEventListener('abort', handleAbort)
+      reject(err)
+    })
+  })
   // retryedSource.includes(musicInfo.source)
   // eslint-disable-next-line @typescript-eslint/promise-function-async
-  return reqPromise.then((result: any) => {
+  return promise.then((result: any) => {
+    throwIfAborted(signal)
     return { ...result, musicInfo, url: result.url, quality: result.type ?? itemQuality, isFromCache: false }
     // eslint-disable-next-line @typescript-eslint/promise-function-async
   }).catch((err: any) => {
+    if (signal?.aborted || err.message == requestMsg.cancelRequest) throw createCancelError()
     if (err.message == requestMsg.tooManyRequests) throw err
     console.log(err)
-    return getOnlineOtherSourceMusicUrl({ musicInfos, quality, onToggleSource, isRefresh, retryedSource })
+    return getOnlineOtherSourceMusicUrl({ musicInfos, quality, onToggleSource, isRefresh, retryedSource, signal })
   })
 }
 
 /**
  * 获取在线音乐URL
  */
-export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSource, isRefresh, allowToggleSource }: {
+export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSource, isRefresh, allowToggleSource, signal }: {
   musicInfo: LX.Music.MusicInfoOnline
   quality?: LX.Quality
   isRefresh: boolean
   allowToggleSource: boolean
   onToggleSource: (musicInfo?: LX.Music.MusicInfoOnline) => void
+  signal?: AbortSignal
 }): Promise<{
   url: string
   musicInfo: LX.Music.MusicInfoOnline
   quality: LX.Quality
   isFromCache: boolean
 }> => {
+  throwIfAborted(signal)
   if (!await window.lx.apiInitPromise[0]) throw new Error('source init failed')
+  throwIfAborted(signal)
   // console.log(musicInfo.source)
   const targetQuality = quality ?? getPlayQuality(getPlayQualityBySource(musicInfo), musicInfo)
 
-  let reqPromise
+  let reqObj: any
   try {
-    reqPromise = musicSdk[musicInfo.source].getMusicUrl(toOldMusicInfo(musicInfo), targetQuality).promise
+    reqObj = musicSdk[musicInfo.source].getMusicUrl(toOldMusicInfo(musicInfo), targetQuality)
   } catch (err: any) {
-    reqPromise = Promise.reject(err)
+    reqObj = null
   }
-  return reqPromise.then((result: any) => {
+  if (!reqObj?.promise) throw new Error('get music url failed')
+  const promise = new Promise<any>((resolve, reject) => {
+    if (!signal) {
+      reqObj.promise.then(resolve, reject)
+      return
+    }
+    if (signal.aborted) {
+      cancelRequestObj(reqObj)
+      reject(createCancelError())
+      return
+    }
+    const handleAbort = () => {
+      cancelRequestObj(reqObj)
+      reject(createCancelError())
+    }
+    signal.addEventListener('abort', handleAbort, { once: true })
+    reqObj.promise.then((res: any) => {
+      signal.removeEventListener('abort', handleAbort)
+      if (signal.aborted) {
+        reject(createCancelError())
+        return
+      }
+      resolve(res)
+    }, (err: any) => {
+      signal.removeEventListener('abort', handleAbort)
+      reject(err)
+    })
+  })
+  return promise.then((result: any) => {
+    throwIfAborted(signal)
     return { ...result, musicInfo, url: result.url, quality: result.type ?? targetQuality, isFromCache: false }
   }).catch(async(err: any) => {
+    if (signal?.aborted || err.message == requestMsg.cancelRequest) throw createCancelError()
     console.log(err)
     if (!allowToggleSource || err.message == requestMsg.tooManyRequests) throw err
     onToggleSource()
     // eslint-disable-next-line @typescript-eslint/promise-function-async
     return getOtherSource(musicInfo).then(otherSource => {
+      throwIfAborted(signal)
       console.log('find otherSource', otherSource)
       if (otherSource.length) {
         return getOnlineOtherSourceMusicUrl({
@@ -340,6 +420,7 @@ export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSourc
           quality,
           isRefresh,
           retryedSource: [musicInfo.source],
+          signal,
         })
       }
       throw err

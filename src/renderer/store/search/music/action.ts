@@ -2,6 +2,7 @@ import { markRaw } from '@common/utils/vueTools'
 import music from '@renderer/utils/musicSdk'
 import { deduplicationList, toNewMusicInfo } from '@renderer/utils'
 import { sortInsert, similar } from '@common/utils/common'
+import { createTtlCache, createCancelError, isCancelError, raceWithAbort } from '@renderer/utils/requestCache'
 
 import { sources, maxPages, listInfos } from './state'
 
@@ -11,6 +12,30 @@ interface SearchResult {
   limit: number
   total: number
   source: LX.OnlineSource
+}
+
+const searchCache = createTtlCache<SearchResult>(8 * 60_000, 120)
+let activeSearchController: AbortController | null = null
+
+const cancelActiveSearch = () => {
+  activeSearchController?.abort()
+  activeSearchController = null
+}
+
+const getSearchCacheKey = (source: LX.OnlineSource, text: string, page: number, limit: number) => {
+  return `${source}__${page}__${limit}__${text}`
+}
+
+const searchSource = async(source: LX.OnlineSource, text: string, page: number, limit: number, signal: AbortSignal): Promise<SearchResult> => {
+  const cacheKey = getSearchCacheKey(source, text, page, limit)
+  const cached = searchCache.get(cacheKey)
+  if (cached) return cached
+  const searchFn = music[source]?.musicSearch?.search
+  if (!searchFn) throw new Error('source not found: ' + source)
+  const data = await raceWithAbort(Promise.resolve(searchFn.call(music[source].musicSearch, text, page, limit)), signal) as SearchResult
+  if (signal.aborted) throw createCancelError()
+  searchCache.set(cacheKey, data)
+  return data
 }
 
 
@@ -94,13 +119,15 @@ const fillCoversFromList = (list: any[]) => {
   return applyCoverMap(list, collectCoverMap(list))
 }
 
-const loadFallbackCoverMap = async(text: string, sourceId: LX.OnlineSource, neededKeys: Set<string>) => {
+const loadFallbackCoverMap = async(text: string, sourceId: LX.OnlineSource, neededKeys: Set<string>, signal: AbortSignal) => {
   const fallbackSources: LX.OnlineSource[] = sourceId === 'kw' ? ['wy', 'tx'] : ['kw', 'wy']
   const map = new Map<string, string>()
   for (const source of fallbackSources) {
     if (source === sourceId) continue
+    if (signal.aborted) throw createCancelError()
     try {
-      const result = await music[source]?.musicSearch.search(text, 1, 30)
+      const searchPromise = Promise.resolve(music[source]?.musicSearch.search(text, 1, 30))
+      const result = await raceWithAbort(searchPromise, signal)
       const items = (result?.list ?? []) as Array<{ img?: string, name?: string, singer?: string }>
       for (const item of items) {
         if (!isUsableCover(item.img)) continue
@@ -110,6 +137,7 @@ const loadFallbackCoverMap = async(text: string, sourceId: LX.OnlineSource, need
       }
       if ([...neededKeys].every(key => map.has(key))) break
     } catch (error) {
+      if (signal.aborted || isCancelError(error)) throw createCancelError()
       console.log(error)
     }
   }
@@ -172,15 +200,31 @@ export const resetListInfo = (sourceId: LX.OnlineSource | 'all'): [] => {
 
 export const search = async(text: string, page: number, sourceId: LX.OnlineSource | 'all'): Promise<LX.Music.MusicInfo[]> => {
   const listInfo = listInfos[sourceId]
-  if (!text) return resetListInfo(sourceId)
+  if (!text) {
+    cancelActiveSearch()
+    return resetListInfo(sourceId)
+  }
   const key = `${page}__${text}`
+  if (sourceId == 'all') {
+    if (listInfo?.key == key && listInfo?.list.length) return listInfo.list
+  } else {
+    if (listInfo?.key == key && listInfo?.list.length) return listInfo!.list
+  }
+
+  cancelActiveSearch()
+  const controller = new AbortController()
+  activeSearchController = controller
+  const { signal } = controller
+
   if (sourceId == 'all') {
     listInfo!.noItemLabel = window.i18n.t('list__loading')
     listInfo!.key = key
+    const limit = listInfos.all.limit
     let task = []
     for (const source of sources) {
       if (source == 'all') continue
-      task.push((music[source]?.musicSearch.search(text, page, listInfos.all.limit) ?? Promise.reject(new Error('source not found: ' + source))).catch((error: any) => {
+      task.push(searchSource(source, text, page, limit, signal).catch((error: any) => {
+        if (signal.aborted || isCancelError(error)) throw createCancelError()
         console.log(error)
         return {
           allPage: 1,
@@ -192,15 +236,19 @@ export const search = async(text: string, page: number, sourceId: LX.OnlineSourc
       }))
     }
     return Promise.all(task).then((results: SearchResult[]) => {
-      if (key != listInfo!.key) return []
+      if (signal.aborted || key != listInfo!.key) return []
       return setLists(results, page, text)
+    }).catch((error: any) => {
+      if (signal.aborted || isCancelError(error) || key != listInfo!.key) return []
+      throw error
+    }).finally(() => {
+      if (activeSearchController === controller) activeSearchController = null
     })
   } else {
-    if (listInfo?.key == key && listInfo?.list.length) return listInfo?.list
     listInfo!.noItemLabel = window.i18n.t('list__loading')
     listInfo!.key = key
-    return music[sourceId].musicSearch.search(text, page, listInfo!.limit).then(async(data: SearchResult) => {
-      if (key != listInfo!.key) return []
+    return searchSource(sourceId, text, page, listInfo!.limit, signal).then(async(data: SearchResult) => {
+      if (signal.aborted || key != listInfo!.key) return []
       let list = setList(data, page, text)
       const localCoverMap = collectCoverMap(list)
       const filledList = applyCoverMap(list, localCoverMap)
@@ -212,8 +260,8 @@ export const search = async(text: string, page: number, sourceId: LX.OnlineSourc
       const missingKeys = new Set(list
         .filter(item => !isUsableCover(item.meta?.picUrl) || isSingerFallbackCover(item.meta?.picUrl))
         .map(item => getCoverKey(item)))
-      const fallbackCoverMap = await loadFallbackCoverMap(text, sourceId, missingKeys)
-      if (key != listInfo!.key) return []
+      const fallbackCoverMap = await loadFallbackCoverMap(text, sourceId, missingKeys, signal)
+      if (signal.aborted || key != listInfo!.key) return []
       const coveredList = applyCoverMap(list, fallbackCoverMap)
       if (coveredList !== list) {
         list = coveredList.map(s => markRaw(s))
@@ -221,10 +269,13 @@ export const search = async(text: string, page: number, sourceId: LX.OnlineSourc
       }
       return list
     }).catch((error: any) => {
+      if (signal.aborted || isCancelError(error) || key != listInfo!.key) return []
       resetListInfo(sourceId)
       listInfo!.noItemLabel = window.i18n.t('list__load_failed')
       console.log(error)
       throw error
+    }).finally(() => {
+      if (activeSearchController === controller) activeSearchController = null
     })
   }
 }

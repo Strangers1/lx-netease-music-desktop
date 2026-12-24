@@ -127,9 +127,11 @@ export default () => {
   })
   mainHandle<LX.Theme>(WIN_MAIN_RENDERER_EVENT_NAME.save_theme, async({ params: theme }) => {
     saveTheme(theme)
+    global.lx.event_app.themes_changed()
   })
   mainHandle<string>(WIN_MAIN_RENDERER_EVENT_NAME.remove_theme, async({ params: id }) => {
     removeTheme(id)
+    global.lx.event_app.themes_changed()
   })
 }
 

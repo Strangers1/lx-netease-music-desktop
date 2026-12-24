@@ -78,6 +78,7 @@
   "export": "匯出",
   "fullscreen_exit": "退出全螢幕",
   "history_clear": "清空搜尋歷史",
+  "history_clear_short": "清空",
   "history_remove": "右擊移除該歷史",
   "history_search": "歷史搜尋",
   "import": "匯入",

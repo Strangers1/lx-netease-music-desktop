@@ -1,6 +1,7 @@
 import { markRawList } from '@common/utils/vueTools'
 import music from '@renderer/utils/musicSdk'
 import { sortInsert, similar } from '@common/utils/common'
+import { createTtlCache, createCancelError, isCancelError, raceWithAbort } from '@renderer/utils/requestCache'
 
 import type { ListInfoItem } from './state'
 import { sources, maxPages, listInfos } from './state'
@@ -10,6 +11,27 @@ interface SearchResult {
   limit: number
   total: number
   source: LX.OnlineSource
+}
+
+const searchCache = createTtlCache<SearchResult>(8 * 60_000, 120)
+let activeSearchController: AbortController | null = null
+
+const cancelActiveSearch = () => {
+  activeSearchController?.abort()
+  activeSearchController = null
+}
+
+const searchSource = async(source: LX.OnlineSource, text: string, page: number, limit: number, signal: AbortSignal): Promise<SearchResult> => {
+  const cacheKey = `${source}__${page}__${limit}__${text}`
+  const cached = searchCache.get(cacheKey)
+  if (cached) return cached
+  const searchObject = music[source]?.songList
+  const searchFn = searchObject?.search
+  if (!searchFn) throw new Error('source not found: ' + source)
+  const data = await raceWithAbort(Promise.resolve(searchFn.call(searchObject, text, page, limit)), signal) as SearchResult
+  if (signal.aborted) throw createCancelError()
+  searchCache.set(cacheKey, data)
+  return data
 }
 
 
@@ -87,41 +109,59 @@ export const resetListInfo = (sourceId: LX.OnlineSource | 'all'): [] => {
 
 export const search = async(text: string, page: number, sourceId: LX.OnlineSource | 'all'): Promise<ListInfoItem[]> => {
   const listInfo = listInfos[sourceId]!
-  if (!text) return resetListInfo(sourceId)
+  if (!text) {
+    cancelActiveSearch()
+    return resetListInfo(sourceId)
+  }
   const key = `${page}__${sourceId}__${text}`
   if (listInfo.key == key && listInfo.list.length) return listInfo.list
+
+  cancelActiveSearch()
+  const controller = new AbortController()
+  activeSearchController = controller
+  const { signal } = controller
+
   if (sourceId == 'all') {
     listInfo.noItemLabel = window.i18n.t('list__loading')
     listInfo.key = key
+    const limit = listInfos.all.limit
     let task = []
     for (const source of sources) {
       if (source == 'all' || (page > 1 && page > (maxPages[source]!))) continue
-      task.push((music[source]?.songList.search(text, page, listInfos.all.limit) ?? Promise.reject(new Error('source not found: ' + source))).catch((error: any) => {
+      task.push(searchSource(source, text, page, limit, signal).catch((error: any) => {
+        if (signal.aborted || isCancelError(error)) throw createCancelError()
         console.log(error)
         return {
           list: [],
           total: 0,
-          limit: listInfos.all.limit,
+          limit,
           source,
         }
       }))
     }
     return Promise.all(task).then((results: SearchResult[]) => {
-      if (key != listInfo.key) return []
+      if (signal.aborted || key != listInfo.key) return []
       return setLists(results, page, text)
+    }).catch((error: any) => {
+      if (signal.aborted || isCancelError(error) || key != listInfo.key) return []
+      throw error
+    }).finally(() => {
+      if (activeSearchController === controller) activeSearchController = null
     })
   } else {
-    if (listInfo?.key == key && listInfo?.list.length) return listInfo?.list
     listInfo.noItemLabel = window.i18n.t('list__loading')
     listInfo.key = key
-    return (music[sourceId]?.songList.search(text, page, listInfo.limit).then((data: SearchResult) => {
-      if (key != listInfo.key) return []
+    return searchSource(sourceId, text, page, listInfo.limit, signal).then((data: SearchResult) => {
+      if (signal.aborted || key != listInfo.key) return []
       return setList(data, page, text)
-    }) ?? Promise.reject(new Error('source not found: ' + sourceId))).catch((error: any) => {
+    }).catch((error: any) => {
+      if (signal.aborted || isCancelError(error) || key != listInfo.key) return []
       resetListInfo(sourceId)
       listInfo.noItemLabel = window.i18n.t('list__load_failed')
       console.log(error)
       throw error
+    }).finally(() => {
+      if (activeSearchController === controller) activeSearchController = null
     })
   }
 }

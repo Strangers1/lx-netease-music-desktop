@@ -12,13 +12,28 @@ dd
       base-checkbox(id="setting_to_tray" :model-value="appSetting['tray.enable']" :label="$t('setting__basic_to_tray')" @update:model-value="updateSetting({'tray.enable': $event})")
     .gap-top(:class="$style.wyCookie")
       label(for="setting_wy_cookie") 网易云音乐 Cookie
-      base-input(
-        id="setting_wy_cookie"
-        :model-value="appSetting['common.wy_cookie']"
-        placeholder="在此处粘贴网易云 Cookie"
-        :trim="false"
-        @change="updateSetting({'common.wy_cookie': $event})"
-      )
+      .cookieField
+        base-input(
+          id="setting_wy_cookie"
+          v-model="wyCookieValue"
+          :type="showWyCookie ? 'text' : 'password'"
+          autocomplete="off"
+          placeholder="在此处粘贴网易云 Cookie"
+          :trim="false"
+          @change="handleWyCookieChange"
+        )
+        button.cookieAction(
+          type="button"
+          :aria-label="showWyCookie ? '隐藏 Cookie' : '显示 Cookie'"
+          :aria-pressed="showWyCookie"
+          @click="showWyCookie = !showWyCookie"
+        ) {{ showWyCookie ? '隐藏' : '显示' }}
+        button.cookieAction(
+          type="button"
+          aria-label="复制 Cookie"
+          :disabled="!wyCookieValue"
+          @click="handleCopyWyCookie"
+        ) 复制
   h3#basic_nav_menu {{ $t('setting__basic_nav_menu') }}
   div
     .gap-top(v-for="item in navMenuList" :key="item.id")
@@ -154,6 +169,8 @@ import { windowSizeList, userApi, isFullscreen, themeId } from '@renderer/store'
 import { langList, useI18n } from '@root/lang'
 import { getSystemFonts, showSelectDialog } from '@renderer/utils/ipc'
 import { encodePath } from '@common/utils'
+import { clipboardWriteText } from '@common/utils/electron'
+import { showToast } from '@renderer/utils/showToast'
 import apiSourceInfo from '@renderer/utils/musicSdk/api-source-info'
 import { useTimeout } from '@renderer/core/player/timeoutStop'
 import { dialog } from '@renderer/plugins/Dialog'
@@ -176,6 +193,23 @@ export default {
   },
   setup() {
     const t = useI18n()
+
+    // 网易云 Cookie：默认掩码显示，支持切换显示/隐藏与一键复制
+    const showWyCookie = ref(false)
+    const wyCookieValue = ref(appSetting['common.wy_cookie'] ?? '')
+    watch(() => appSetting['common.wy_cookie'], (value) => {
+      const next = value ?? ''
+      if (next !== wyCookieValue.value) wyCookieValue.value = next
+    })
+    const handleWyCookieChange = (value) => {
+      wyCookieValue.value = value
+      updateSetting({ 'common.wy_cookie': value })
+    }
+    const handleCopyWyCookie = () => {
+      if (!wyCookieValue.value) return
+      clipboardWriteText(wyCookieValue.value)
+      showToast('已复制 Cookie')
+    }
 
     const showAllTheme = ref(false)
     const defaultThemesRaw = shallowReactive([])
@@ -403,6 +437,10 @@ export default {
     return {
       appSetting,
       updateSetting,
+      showWyCookie,
+      wyCookieValue,
+      handleWyCookieChange,
+      handleCopyWyCookie,
       userThemes,
       autoTheme,
       showAllTheme,
@@ -635,14 +673,51 @@ export default {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-wrap: wrap;
 
   label {
     flex: none;
     color: var(--color-font-label);
   }
 
-  input {
+  .cookieField {
+    display: flex;
+    align-items: center;
+    gap: 6px;
     width: min(620px, 70%);
+    min-width: 240px;
+  }
+
+  input {
+    flex: 1;
+    min-width: 0;
+    width: auto;
+  }
+
+  .cookieAction {
+    flex: none;
+    padding: 6px 10px;
+    border: none;
+    border-radius: @form-radius;
+    background-color: var(--color-primary-background);
+    color: var(--color-button-font);
+    font-size: 12px;
+    line-height: 1.4;
+    cursor: pointer;
+    transition: background-color @transition-fast, opacity @transition-fast;
+
+    &:hover:not(:disabled) {
+      background-color: var(--color-primary-background-hover);
+    }
+
+    &:active:not(:disabled) {
+      background-color: var(--color-primary-background-active);
+    }
+
+    &:disabled {
+      opacity: .4;
+      cursor: default;
+    }
   }
 }
 

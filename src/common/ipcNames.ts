@@ -133,6 +133,11 @@ const modules = {
     save_music_url: 'save_music_url',
     clear_music_url: 'clear_music_url',
     get_music_url_count: 'get_music_url_count',
+    get_music_quality_cache: 'get_music_quality_cache',
+    save_music_quality_cache: 'save_music_quality_cache',
+    get_audio_cache_url: 'get_audio_cache_url',
+    cache_audio_file: 'cache_audio_file',
+    invalidate_audio_cache: 'invalidate_audio_cache',
     register_netease_cookie_music_url: 'register_netease_cookie_music_url',
 
     open_api_action: 'open_api_action',

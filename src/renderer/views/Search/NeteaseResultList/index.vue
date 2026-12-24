@@ -9,7 +9,7 @@
           :class="$style.card"
           @click="openDetail(item)"
         >
-          <img :class="{ [$style.artistPic]: type == 'singer' }" :src="item.picUrl" loading="lazy" decoding="async">
+          <music-cover :class="[$style.cardCover, { [$style.artistPic]: type == 'singer' }]" :src="item.picUrl" source="wy" />
           <strong>{{ item.name }}</strong>
           <span v-if="type == 'singer' && item.alias?.length">{{ item.alias.join(' / ') }}</span>
           <span v-else-if="type == 'singer'">{{ formatSingerStats(item) }}</span>
@@ -34,8 +34,11 @@ import { ref, watch } from '@common/utils/vueTools'
 import { searchText } from '@renderer/store/search/state'
 import { useRoute, useRouter } from '@common/utils/vueRouter'
 import musicSdk from '@renderer/utils/musicSdk'
+import MusicCover from '@renderer/components/material/MusicCover/index.vue'
+import { createTtlCache, createCancelError, isCancelError, raceWithAbort } from '@renderer/utils/requestCache'
 
 type ResultType = 'singer' | 'album'
+const resultCache = createTtlCache<any>(8 * 60_000, 60)
 
 const props = defineProps<{
   type: ResultType
@@ -50,8 +53,11 @@ const limit = ref(20)
 const pageInfo = ref(1)
 const noItemLabel = ref('')
 const key = ref('')
+let activeController: AbortController | null = null
 
 const load = async(text: string, type: ResultType, page: number) => {
+  activeController?.abort()
+  activeController = null
   if (!text) {
     list.value = []
     total.value = 0
@@ -63,23 +69,40 @@ const load = async(text: string, type: ResultType, page: number) => {
   const nextKey = `${type}__${page}__${text}`
   if (key.value == nextKey && list.value.length) return
   key.value = nextKey
+  const cached = resultCache.get(nextKey)
+  if (cached) {
+    list.value = cached.list
+    total.value = cached.total
+    limit.value = cached.limit
+    pageInfo.value = page
+    noItemLabel.value = text && !cached.list.length && page == 1 ? window.i18n.t('no_item') : ''
+    return
+  }
   noItemLabel.value = window.i18n.t('list__loading')
+  const controller = new AbortController()
+  activeController = controller
   try {
-    const result = type == 'singer'
-      ? await musicSdk.wy.musicSearch.searchSinger(text, page)
-      : await musicSdk.wy.musicSearch.searchAlbum(text, page)
-    if (key.value != nextKey) return
+    const result = await raceWithAbort<any>(
+      type == 'singer'
+        ? musicSdk.wy.musicSearch.searchSinger(text, page)
+        : musicSdk.wy.musicSearch.searchAlbum(text, page),
+      controller.signal,
+    )
+    if (controller.signal.aborted || key.value != nextKey) return
+    resultCache.set(nextKey, result)
     list.value = result.list
     total.value = result.total
     limit.value = result.limit
     pageInfo.value = page
     noItemLabel.value = text && !result.list.length && page == 1 ? window.i18n.t('no_item') : ''
   } catch (err) {
-    if (key.value != nextKey) return
+    if (controller.signal.aborted || isCancelError(err) || key.value != nextKey) return
     list.value = []
     total.value = 0
     noItemLabel.value = window.i18n.t('list__load_failed')
     console.log(err)
+  } finally {
+    if (activeController === controller) activeController = null
   }
 }
 
@@ -173,7 +196,8 @@ const formatAlbumInfo = (item: any) => {
     transform: translateY(-2px);
   }
 
-  img {
+  .cardCover {
+    display: block;
     width: 100%;
     aspect-ratio: 1 / 1;
     border-radius: 8px;

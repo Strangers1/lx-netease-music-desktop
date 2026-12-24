@@ -646,3 +646,12 @@ table {
   transform: scale(0.3);
   opacity: 0;
 }
+
+// 键盘导航焦点环：仅键盘聚焦时显示，覆盖各组件原有的 outline:none
+button:focus-visible,
+a:focus-visible,
+[tabindex]:focus-visible,
+[role="button"]:focus-visible {
+  outline: 2px solid var(--color-primary) !important;
+  outline-offset: 2px;
+}

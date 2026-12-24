@@ -53,6 +53,8 @@ const handleScroll = (element, to, duration = 300, callback = () => {}, onCancel
   if (!element) { callback(); return }
   const start = element.scrollTop || element.scrollY || 0
   let cancel = false
+  let timer = null
+  let cancelCallback = null
   if (to > start) {
     let maxScrollTop = element.scrollHeight - element.clientHeight
     if (to > maxScrollTop) to = maxScrollTop
@@ -65,9 +67,14 @@ const handleScroll = (element, to, duration = 300, callback = () => {}, onCancel
 
   let currentTime = 0
   let val
-  let cancelCallback
 
   const animateScroll = () => {
+    timer = null
+    if (cancel) {
+      cancelCallback?.()
+      onCancel()
+      return
+    }
     currentTime += increment
     val = parseInt(easeInOutQuad(currentTime, start, change, duration))
     if (element.scrollTo) {
@@ -76,20 +83,21 @@ const handleScroll = (element, to, duration = 300, callback = () => {}, onCancel
       element.scrollTop = val
     }
     if (currentTime < duration) {
-      if (cancel) {
-        cancelCallback()
-        onCancel()
-        return
-      }
-      window.setTimeout(animateScroll, increment)
+      timer = window.setTimeout(animateScroll, increment)
     } else {
       callback()
     }
   }
   animateScroll()
   return (callback) => {
-    cancelCallback = callback
+    if (cancel || timer == null) return
+    cancelCallback = typeof callback === 'function' ? callback : null
     cancel = true
+    window.clearTimeout(timer)
+    timer = null
+    // 立即结束并通知调用方，避免卸载后仍执行回调或残留定时器
+    cancelCallback?.()
+    onCancel()
   }
 }
 
@@ -125,7 +133,7 @@ export default {
       required: true,
     },
   },
-  emits: ['scroll'],
+  emits: ['scroll', 'visible-change'],
   setup(props, { emit }) {
     const views = ref([])
     const dom_scrollContainer = ref(null)
@@ -138,6 +146,10 @@ export default {
     let cancelScroll = null
     let isAutoScrolling = false
     let scrollToValue = 0
+    let updateRaf = null
+    let resizeTimer = null
+    let stopScrollTimer = null
+    let isUnmounted = false
 
     const createList = (startIndex, endIndex) => {
       const cache = cachedList.slice(startIndex, endIndex)
@@ -156,56 +168,55 @@ export default {
       return list
     }
 
-    const updateView = (currentScrollTop = dom_scrollContainer.value.scrollTop) => {
-      // const currentScrollTop = this.$refs.dom_scrollContainer.scrollTop
+    const scheduleViewsUpdate = (startRenderIndex, endRenderIndex) => {
+      if (isUnmounted) return
+      if (updateRaf != null) window.cancelAnimationFrame(updateRaf)
+      updateRaf = window.requestAnimationFrame(() => {
+        updateRaf = null
+        if (isUnmounted) return
+        views.value = createList(startRenderIndex, endRenderIndex)
+      })
+    }
+
+    const updateView = (currentScrollTop) => {
+      const container = dom_scrollContainer.value
+      if (!container || isUnmounted) return
+      if (currentScrollTop == null) currentScrollTop = container.scrollTop
       const itemHeight = props.itemHeight
       const currentStartIndex = Math.floor(currentScrollTop / itemHeight)
-      const scrollContainerHeight = dom_scrollContainer.value.clientHeight
+      const scrollContainerHeight = container.clientHeight
       const currentEndIndex = currentStartIndex + Math.ceil(scrollContainerHeight / itemHeight)
       const continuous = currentStartIndex <= endIndex && currentEndIndex >= startIndex
       const currentStartRenderIndex = Math.max(currentStartIndex, 0)
       const currentEndRenderIndex = currentEndIndex + 1
-      // console.log(continuous)
-      // debugger
       if (continuous) {
-        // if (Math.abs(currentScrollTop - this.scrollTop) < this.itemHeight * 0.6) return
-        // console.log('update')
-        // if (currentScrollTop > scrollTop) { // scroll down
-        //   // console.log('scroll down')
-        //   views.value = createList(currentStartRenderIndex, currentEndRenderIndex)
-        //   // views.value.push(...list.slice(list.indexOf(views.value[views.value.length - 1]) + 1))
-        //   // // if (this.views.length > 100) {
-        //   // nextTick(() => {
-        //   //   views.value.splice(0, views.value.indexOf(list[0]))
-        //   // })
-        //   // }
-        // } else if (currentScrollTop < scrollTop) { // scroll up
-        //   // console.log('scroll up')
-        //   views.value = createList(currentStartRenderIndex, currentEndRenderIndex)
-        // } else return
         if (currentScrollTop == scrollTop && endIndex >= currentEndIndex) return
-        requestAnimationFrame(() => {
-          views.value = createList(currentStartRenderIndex, currentEndRenderIndex)
-        })
-      } else {
-        requestAnimationFrame(() => {
-          views.value = createList(currentStartRenderIndex, currentEndRenderIndex)
-        })
       }
+      scheduleViewsUpdate(currentStartRenderIndex, currentEndRenderIndex)
       startIndex = currentStartIndex
       endIndex = currentEndIndex
       scrollTop = currentScrollTop
+      emit('visible-change', {
+        startIndex: Math.max(currentStartIndex, 0),
+        endIndex: Math.min(currentEndIndex + 1, props.list.length),
+      })
     }
 
-    const setStopScrollStatus = debounce(() => {
-      isListScrolling = false
-      isListScrollingRef.value = false
-    }, 200)
+    const setStopScrollStatus = () => {
+      if (stopScrollTimer != null) window.clearTimeout(stopScrollTimer)
+      stopScrollTimer = window.setTimeout(() => {
+        stopScrollTimer = null
+        isListScrolling = false
+        isListScrollingRef.value = false
+      }, 200)
+    }
     const onScroll = event => {
       if (!isListScrolling) isListScrolling = isListScrollingRef.value = true
       setStopScrollStatus()
 
-      const currentScrollTop = dom_scrollContainer.value.scrollTop
+      const container = dom_scrollContainer.value
+      if (!container) return
+      const currentScrollTop = container.scrollTop
       if (Math.abs(currentScrollTop - scrollTop) > props.itemHeight * 0.6) {
         updateView(currentScrollTop)
       }
@@ -254,7 +265,11 @@ export default {
     }
 
     const handleResize = () => {
-      window.setTimeout(updateView)
+      if (resizeTimer != null) window.clearTimeout(resizeTimer)
+      resizeTimer = window.setTimeout(() => {
+        resizeTimer = null
+        updateView()
+      }, 100)
     }
 
     const contentStyle = computed(() => {
@@ -272,12 +287,12 @@ export default {
       endIndex = -1
       if (cachedList.length) {
         void nextTick(() => {
-          requestAnimationFrame(() => {
-            updateView()
-          })
+          if (isUnmounted) return
+          updateView()
         })
       } else {
         views.value = []
+        emit('visible-change', { startIndex: 0, endIndex: 0 })
       }
     }
     watch(() => props.itemHeight, () => {
@@ -298,18 +313,32 @@ export default {
 
       if (props.list.length) {
         void nextTick(() => {
-          requestAnimationFrame(() => {
-            console.log('updateView')
-            updateView()
-          })
+          if (isUnmounted) return
+          updateView()
         })
       }
       window.addEventListener('resize', handleResize)
     })
     onBeforeUnmount(() => {
-      dom_scrollContainer.value.removeEventListener('scroll', onScroll)
+      isUnmounted = true
+      dom_scrollContainer.value?.removeEventListener('scroll', onScroll)
       window.removeEventListener('resize', handleResize)
-      if (cancelScroll) cancelScroll()
+      if (updateRaf != null) {
+        window.cancelAnimationFrame(updateRaf)
+        updateRaf = null
+      }
+      if (resizeTimer != null) {
+        window.clearTimeout(resizeTimer)
+        resizeTimer = null
+      }
+      if (stopScrollTimer != null) {
+        window.clearTimeout(stopScrollTimer)
+        stopScrollTimer = null
+      }
+      if (cancelScroll) {
+        cancelScroll()
+        cancelScroll = null
+      }
     })
 
     return {

@@ -5,6 +5,8 @@ import { setStop, isEmpty } from '@renderer/plugins/player'
 import { playNext, setMusicUrl } from '@renderer/core/player'
 import { setAllStatus } from '@renderer/store/player/action'
 import { appSetting } from '@renderer/store/setting'
+import { clearPendingAudioCacheTask, flushPendingAudioCacheTask, invalidatePlayableAudioCache } from '@renderer/core/music/audioCache'
+import { invalidateNeteaseCookieMusicUrl } from '@renderer/core/music/online'
 
 export default () => {
   const t = useI18n()
@@ -70,6 +72,7 @@ export default () => {
   const handlePlaying = () => {
     setAllStatus('')
     clearLoadingTimeout()
+    flushPendingAudioCacheTask()
   }
 
   const handleEmpied = () => {
@@ -89,7 +92,10 @@ export default () => {
     if (playMusicInfo.musicInfo && errCode !== 1 && retryNum < 2) { // 若音频URL无效则尝试刷新2次URL
       // console.log(this.retryNum)
       retryNum++
-      setMusicUrl(playMusicInfo.musicInfo, true)
+      const currentMusicInfo = playMusicInfo.musicInfo
+      if (!('progress' in currentMusicInfo) && currentMusicInfo.source == 'wy') invalidateNeteaseCookieMusicUrl(currentMusicInfo.id)
+      void invalidatePlayableAudioCache(currentMusicInfo.id)
+      setMusicUrl(currentMusicInfo, true)
       setAllStatus(t('player__refresh_url'))
       return
     }
@@ -110,6 +116,7 @@ export default () => {
     prevTimeoutId = null
     clearDelayNextTimeout()
     clearLoadingTimeout()
+    clearPendingAudioCacheTask()
   }
 
   // const handlePlayedStop = () => {

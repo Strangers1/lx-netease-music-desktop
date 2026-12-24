@@ -16,10 +16,12 @@ export const getApiDataForSync = getUserApisForSync
 export const overwriteApiDataForSync = overwriteUserApisForSync
 
 export const importApi = async(script: string): Promise<LX.UserApi.ImportUserApi> => {
-  return {
+  const result = {
     apiInfo: await handleImportApi(script),
     apiList: getUserApis(),
   }
+  global.lx.event_app.user_apis_changed()
+  return result
 }
 export const removeApi = async(ids: string[]): Promise<LX.UserApi.UserApiInfo[]> => {
   if (userApiId && ids.includes(userApiId)) {
@@ -27,6 +29,7 @@ export const removeApi = async(ids: string[]): Promise<LX.UserApi.UserApiInfo[]>
     await closeWindow()
   }
   handleRemoveApi(ids)
+  global.lx.event_app.user_apis_changed()
   return getUserApis()
 }
 
@@ -44,6 +47,7 @@ export const setApi = async(id: string) => {
 export const setAllowShowUpdateAlert = (id: string, enable: boolean) => {
   saveAllowShowUpdateAlert(id, enable)
   setRendererEventAllowShowUpdateAlert(id, enable)
+  global.lx.event_app.user_apis_changed()
 }
 
 

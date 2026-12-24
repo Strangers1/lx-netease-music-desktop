@@ -105,3 +105,80 @@ export const downloadFileBuffer = async(path: string): Promise<Buffer | null> =>
   assertStatus(res.statusCode, [200], '下载文件')
   return Buffer.from(await res.body.arrayBuffer())
 }
+
+export interface WebDAVFileMeta {
+  exists: boolean
+  etag?: string
+  lastModified?: string
+  size?: number
+}
+
+const getHeaderValue = (headers: Record<string, string | string[] | undefined>, name: string) => {
+  const value = headers[name]
+  return Array.isArray(value) ? value[0] : value
+}
+
+const createMetaFromHeaders = (headers: Record<string, string | string[] | undefined>): WebDAVFileMeta => {
+  const etagRaw = getHeaderValue(headers, 'etag')
+  const lastModifiedRaw = getHeaderValue(headers, 'last-modified')
+  const etag = etagRaw ? etagRaw.trim() : undefined
+  const lastModified = lastModifiedRaw ? lastModifiedRaw.trim() : undefined
+  const sizeRaw = getHeaderValue(headers, 'content-length')
+  const size = sizeRaw && /^\d+$/.test(sizeRaw.trim()) ? Number(sizeRaw.trim()) : undefined
+  return {
+    exists: true,
+    ...(etag ? { etag } : {}),
+    ...(lastModified ? { lastModified } : {}),
+    ...(size != null ? { size } : {}),
+  }
+}
+
+const decodeXmlText = (value: string) => value
+  .replace(/&quot;/g, '"')
+  .replace(/&apos;/g, "'")
+  .replace(/&lt;/g, '<')
+  .replace(/&gt;/g, '>')
+  .replace(/&amp;/g, '&')
+  .trim()
+
+const getXmlTagValue = (xml: string, tagName: string) => {
+  const match = new RegExp(`<(?:[A-Za-z0-9_-]+:)?${tagName}\\b[^>]*>([\\s\\S]*?)<\\/(?:[A-Za-z0-9_-]+:)?${tagName}>`, 'i').exec(xml)
+  return match ? decodeXmlText(match[1]) : ''
+}
+
+// 读取远程文件的轻量元信息（优先 HEAD，失败时回退 PROPFIND depth=0），用于跳过未变化的 zip 合并
+export const getFileMeta = async(path: string): Promise<WebDAVFileMeta | null> => {
+  try {
+    const res = await requestWebdav(path, 'HEAD')
+    await res.body.dump().catch(() => {})
+    if ([404, 409].includes(res.statusCode)) return { exists: false }
+    if ([200, 204].includes(res.statusCode)) {
+      const meta = createMetaFromHeaders(res.headers as Record<string, string | string[] | undefined>)
+      if (meta.etag != null || meta.lastModified != null || meta.size != null) return meta
+    }
+  } catch {}
+
+  try {
+    const res = await requestWebdav(path, 'PROPFIND', {
+      headers: {
+        depth: '0',
+      },
+    })
+    const body = await res.body.text().catch(() => '')
+    if ([404, 409].includes(res.statusCode)) return { exists: false }
+    if (res.statusCode !== 200 && res.statusCode !== 207) return null
+    if (/404\s+Not\s+Found/i.test(body)) return { exists: false }
+    const etagRaw = getXmlTagValue(body, 'getetag')
+    const lastModifiedRaw = getXmlTagValue(body, 'getlastmodified')
+    const sizeRaw = getXmlTagValue(body, 'getcontentlength')
+    const size = /^\d+$/.test(sizeRaw) ? Number(sizeRaw) : undefined
+    if (!etagRaw && !lastModifiedRaw && size == null) return null
+    return {
+      exists: true,
+      ...(etagRaw ? { etag: etagRaw } : {}),
+      ...(lastModifiedRaw ? { lastModified: lastModifiedRaw } : {}),
+      ...(size != null ? { size } : {}),
+    }
+  } catch {}
+  return null
+}

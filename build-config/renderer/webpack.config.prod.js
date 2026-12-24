@@ -35,7 +35,11 @@ try {
 
 module.exports = merge(baseConfig, {
   mode: 'production',
-  devtool: 'source-map',
+  // 生产包不生成 source map，避免 9MB+ .map 被打进 app.asar
+  devtool: false,
+  output: {
+    chunkFilename: '[name].[contenthash:8].js',
+  },
   externals: [
     // ...Object.keys(dependencies || {}).filter(d => !whiteListedModules.includes(d)),
   ],

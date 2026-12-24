@@ -17,7 +17,34 @@ import type {
   TagInfo,
 } from './state'
 
-const cache = new Map<string, any>()
+const CACHE_TTL = 8 * 60_000
+const CACHE_MAX_ENTRIES = 150
+const cache = new Map<string, { data: any, time: number }>()
+
+const getCache = (key: string) => {
+  const entry = cache.get(key)
+  if (!entry) return undefined
+  if (Date.now() - entry.time >= CACHE_TTL) {
+    cache.delete(key)
+    return undefined
+  }
+  return entry.data
+}
+
+const setCache = (key: string, data: any) => {
+  if (cache.size >= CACHE_MAX_ENTRIES) {
+    const now = Date.now()
+    for (const [cacheKey, entry] of cache) {
+      if (now - entry.time >= CACHE_TTL) cache.delete(cacheKey)
+    }
+    while (cache.size >= CACHE_MAX_ENTRIES) {
+      const firstKey = cache.keys().next().value
+      if (firstKey == null) break
+      cache.delete(firstKey)
+    }
+  }
+  cache.set(key, { data, time: Date.now() })
+}
 
 export const removeListDetailCache = (id: string, source: LX.OnlineSource) => {
   const prefix = `sdetail__${source}__${id}__`
@@ -107,9 +134,10 @@ export const getAndSetList = async(source: LX.OnlineSource, tabId: string, sortI
   // if (state.list.list.length && state.list.key == key) return
   if (!isRefresh) {
     if (listInfo.key == key && listInfo.list.length) return
-    if (cache.has(key)) {
+    const cached = getCache(key)
+    if (cached) {
       listInfo.key = key
-      setList(cache.get(key), tabId, sortId, page)
+      setList(cached, tabId, sortId, page)
       return
     }
   }
@@ -117,7 +145,7 @@ export const getAndSetList = async(source: LX.OnlineSource, tabId: string, sortI
   listInfo.key = key
   // clearList()
   return musicSdk[source]?.songList.getList(sortId, tabId, page).then((result: ListInfo) => {
-    cache.set(key, result)
+    setCache(key, result)
     if (key != listInfo.key) return
     setList(result, tabId, sortId, page)
   }).catch((error: any) => {
@@ -137,11 +165,12 @@ export const getAndSetList = async(source: LX.OnlineSource, tabId: string, sortI
  */
 export const getListDetail = async(id: string, source: LX.OnlineSource, page: number, isRefresh = false): Promise<ListDetailInfo> => {
   let key = `sdetail__${source}__${id}__${page}`
-  if (!isRefresh && cache.has(key)) return cache.get(key)
+  const cached = isRefresh ? undefined : getCache(key)
+  if (cached) return cached
 
   return musicSdk[source]?.songList.getListDetail(id, page).then((result: ListDetailInfo) => {
     result.list = markRawList(deduplicationList(result.list.map(m => toNewMusicInfo(m)) as LX.Music.MusicInfoOnline[]))
-    cache.set(key, result)
+    setCache(key, result)
     return result
   })
 }
@@ -158,12 +187,13 @@ export const getListDetailAll = async(id: string, source: LX.OnlineSource, isRef
   // eslint-disable-next-line @typescript-eslint/promise-function-async
   const loadData = (id: string, page: number): Promise<ListDetailInfo> => {
     let key = `sdetail__${source}__${id}__${page}`
-    if (isRefresh && cache.has(key)) cache.delete(key)
-    return cache.has(key)
-      ? Promise.resolve(cache.get(key))
+    if (isRefresh) cache.delete(key)
+    const cached = getCache(key)
+    return cached
+      ? Promise.resolve(cached)
       : musicSdk[source]?.songList.getListDetail(id, page).then((result: ListDetailInfo) => {
         result.list = markRawList(deduplicationList(result.list.map(m => toNewMusicInfo(m)) as LX.Music.MusicInfoOnline[]))
-        cache.set(key, result)
+        setCache(key, result)
         return result
       }) ?? Promise.reject(new Error('source not found' + source))
   }

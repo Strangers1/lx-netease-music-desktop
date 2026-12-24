@@ -49,6 +49,13 @@ const migrateV2 = (db: Database.Database) => {
   db.exec('UPDATE "main"."download_list" SET "createdAt" = ((strftime(\'%s\', \'now\') * 1000) - "position") WHERE "createdAt" IS NULL OR "createdAt" = 0;')
 }
 
+const migrateV3 = (db: Database.Database) => {
+  const existsTable = db.prepare('SELECT name FROM "main".sqlite_master WHERE type=\'table\' AND name=\'music_quality_cache\';').get()
+  if (!existsTable) {
+    db.exec(tables.get('music_quality_cache')!)
+  }
+}
+
 export default (db: Database.Database) => {
   // PRAGMA user_version = x
   // console.log(db.prepare('PRAGMA user_version').get().user_version)
@@ -58,10 +65,16 @@ export default (db: Database.Database) => {
     case '1':
       migrateV1(db)
       migrateV2(db)
+      migrateV3(db)
       db.prepare('UPDATE "main"."db_info" SET "field_value"=@value WHERE "field_name"=@name').run({ name: 'version', value: DB_VERSION })
       break
     case '2':
       migrateV2(db)
+      migrateV3(db)
+      db.prepare('UPDATE "main"."db_info" SET "field_value"=@value WHERE "field_name"=@name').run({ name: 'version', value: DB_VERSION })
+      break
+    case '3':
+      migrateV3(db)
       db.prepare('UPDATE "main"."db_info" SET "field_value"=@value WHERE "field_name"=@name').run({ name: 'version', value: DB_VERSION })
       break
   }

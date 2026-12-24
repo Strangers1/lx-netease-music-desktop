@@ -78,6 +78,7 @@
   "export": "导出",
   "fullscreen_exit": "退出全屏",
   "history_clear": "清空搜索历史",
+  "history_clear_short": "清空",
   "history_remove": "右击移除该历史",
   "history_search": "历史搜索",
   "import": "导入",

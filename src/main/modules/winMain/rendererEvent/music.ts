@@ -1,6 +1,7 @@
 import { WIN_MAIN_RENDERER_EVENT_NAME } from '@common/ipcNames'
 import { mainHandle, mainOn } from '@common/mainIpc'
 import { registerNeteaseCookieMusicUrl } from '../main'
+import { getCachedAudioUrl, queueAudioCacheDownload, invalidateAudioCache } from '../audioCache'
 
 
 export default () => {
@@ -55,6 +56,21 @@ export default () => {
   })
   mainHandle(WIN_MAIN_RENDERER_EVENT_NAME.get_music_url_count, async() => {
     return global.lx.worker.dbService.musicUrlCount()
+  })
+  mainHandle<string[], Record<string, LX.Music.MusicQualityType[]>>(WIN_MAIN_RENDERER_EVENT_NAME.get_music_quality_cache, async({ params: ids }) => {
+    return global.lx.worker.dbService.getMusicQualityCache(ids ?? [])
+  })
+  mainHandle<{ id: string, types: LX.Music.MusicQualityType[] }>(WIN_MAIN_RENDERER_EVENT_NAME.save_music_quality_cache, async({ params: { id, types } }) => {
+    await global.lx.worker.dbService.saveMusicQualityCache(id, types)
+  })
+  mainHandle<{ id: string, quality?: LX.Quality }, string>(WIN_MAIN_RENDERER_EVENT_NAME.get_audio_cache_url, async({ params }) => {
+    return getCachedAudioUrl(params)
+  })
+  mainHandle<{ id: string, quality: LX.Quality, url: string, isNeteaseCookie?: boolean }>(WIN_MAIN_RENDERER_EVENT_NAME.cache_audio_file, async({ params }) => {
+    void queueAudioCacheDownload(params)
+  })
+  mainHandle<{ id: string, quality?: LX.Quality }>(WIN_MAIN_RENDERER_EVENT_NAME.invalidate_audio_cache, async({ params }) => {
+    await invalidateAudioCache(params)
   })
   mainOn<string>(WIN_MAIN_RENDERER_EVENT_NAME.register_netease_cookie_music_url, ({ params: url }) => {
     registerNeteaseCookieMusicUrl(url)

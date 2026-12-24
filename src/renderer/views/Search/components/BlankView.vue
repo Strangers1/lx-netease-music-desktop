@@ -8,10 +8,13 @@
         </dl>
         <dl v-if="appSetting['search.isShowHistorySearch'] && historyList.length" :class="$style.noitemList">
           <dt :class="$style.noitemListTitle">
-            <span>{{ $t('history_search') }}</span><span :class="$style.historyClearBtn" :aria-label="$t('history_clear')" @click="clearHistoryList">
-              <svg version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" height="100%" viewBox="0 0 512 512" space="preserve">
+            <span>{{ $t('history_search') }}</span>
+            <button type="button" :class="$style.historyClearBtn" :title="$t('history_clear')" :aria-label="$t('history_clear')" @click="clearHistoryList">
+              <svg version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" viewBox="0 0 512 512" aria-hidden="true">
                 <use xlink:href="#icon-eraser" />
-              </svg></span>
+              </svg>
+              <span>{{ $t('history_clear_short') }}</span>
+            </button>
           </dt>
           <dd v-for="(item, index) in historyList" :key="index + item" :class="$style.noitemListItem" :aria-label="$t('history_remove')" @contextmenu="removeHistoryWord(index)" @click="handleSearch(item)">{{ item }}</dd>
         </dl>
@@ -105,6 +108,9 @@ const handleSearch = (text) => {
   min-height: 106px;
 }
 .noitemListTitle {
+  display: flex;
+  align-items: center;
+  gap: 8px;
   color: var(--color-font);
   padding: 5px 5px 8px;
   font-size: 14px;
@@ -129,24 +135,34 @@ const handleSearch = (text) => {
   }
 }
 .historyClearBtn {
-  padding: 0 5px;
-  margin-left: 5px;
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border: none;
+  border-radius: 4px;
+  background-color: transparent;
   color: var(--color-font-label);
+  font-size: 12px;
+  line-height: 1.2;
   cursor: pointer;
   transition: @transition-normal;
-  transition-property: color, opacity;
-  opacity: .3;
+  transition-property: color, background-color;
+  opacity: .75;
   &:hover {
     color: var(--color-primary-font-hover);
-    opacity: .8;
+    background-color: var(--color-primary-alpha-900);
+    opacity: 1;
   }
   &:active {
     color: var(--color-primary-font-active);
+    background-color: var(--color-primary-alpha-800);
     opacity: 1;
   }
   svg {
-    vertical-align: middle;
-    width: 15px;
+    width: 14px;
+    height: 14px;
+    fill: currentColor;
   }
 }
 

@@ -25,7 +25,7 @@
       </div>
       <div :class="$style.content">
         <div v-show="!noItem" ref="dom_listContent" :class="$style.content">
-          <base-virtualized-list v-if="actionButtonsVisible" ref="listRef" :list="list" key-name="id" :item-height="listItemHeight" container-class="scroll" content-class="list" @contextmenu.capture="handleListRightClick">
+          <base-virtualized-list v-if="actionButtonsVisible" ref="listRef" :list="list" key-name="id" :item-height="listItemHeight" container-class="scroll" content-class="list" @visible-change="handleVisibleChange" @contextmenu.capture="handleListRightClick">
             <template #default="{ item, index }">
               <div
                 class="list-item" :class="[{ selected: rightClickSelectedIndex == index }, { active: selectedList.includes(item) }, { [$style.playing]: playerInfo.isPlayList && playerInfo.playIndex == index }]"
@@ -33,7 +33,7 @@
               >
                 <div class="list-item-cell no-select num" style="flex: 0 0 5%;" @click.stop>{{ index + 1 }}</div>
                 <div class="list-item-cell auto name">
-                  <div :class="$style.cover"><img v-if="item.meta.picUrl" :key="item.meta.picUrl" :src="item.meta.picUrl" loading="lazy" decoding="async" @error="handleCoverError"></div>
+                  <div :class="$style.cover"><music-cover v-if="item.meta.picUrl" :key="item.meta.picUrl" :src="item.meta.picUrl" :source="item.source" /></div>
                   <span class="select name" :class="$style.titleText" :aria-label="item.alias ? `${item.name} (${item.alias})` : item.name">
                     {{ item.name }}<span v-if="item.alias" :class="$style.alias">({{ item.alias }})</span>
                   </span>
@@ -72,7 +72,7 @@
               </div>
             </template>
           </base-virtualized-list>
-          <base-virtualized-list v-else ref="listRef" :list="list" key-name="id" :item-height="listItemHeight" container-class="scroll" content-class="list" @contextmenu.capture="handleListRightClick">
+          <base-virtualized-list v-else ref="listRef" :list="list" key-name="id" :item-height="listItemHeight" container-class="scroll" content-class="list" @visible-change="handleVisibleChange" @contextmenu.capture="handleListRightClick">
             <template #default="{ item, index }">
               <div
                 class="list-item" :class="[{ selected: rightClickSelectedIndex == index }, { active: selectedList.includes(item) }, { [$style.playing]: playerInfo.isPlayList && playerInfo.playIndex == index }]"
@@ -80,7 +80,7 @@
               >
                 <div class="list-item-cell no-select num" style="flex: 0 0 5%;" @click.stop>{{ index + 1 }}</div>
                 <div class="list-item-cell auto name">
-                  <div :class="$style.cover"><img v-if="item.meta.picUrl" :key="item.meta.picUrl" :src="item.meta.picUrl" loading="lazy" decoding="async" @error="handleCoverError"></div>
+                  <div :class="$style.cover"><music-cover v-if="item.meta.picUrl" :key="item.meta.picUrl" :src="item.meta.picUrl" :source="item.source" /></div>
                   <span class="select name" :class="$style.titleText" :aria-label="item.alias ? `${item.name} (${item.alias})` : item.name">
                     {{ item.name }}<span v-if="item.alias" :class="$style.alias">({{ item.alias }})</span>
                   </span>
@@ -145,10 +145,14 @@ import { playInfo, playMusicInfo } from '@renderer/store/player/state'
 import { wyLikedSongIds } from '@renderer/store/user/state'
 import { toggleWyLike } from '@renderer/store/user/action'
 import { showToast } from '@renderer/utils/showToast'
-import { getQualityTag } from '@renderer/utils/quality'
+import { getQualityTag as getRawQualityTag } from '@renderer/utils/quality'
 import { getMusicAlbum, getMusicArtists } from '@renderer/utils/musicLinks'
+import { prefetchVisibleMusicQuality } from '@renderer/core/music/qualityDetail'
+import { updateListMusics } from '@renderer/store/list/action'
+import MusicCover from '@renderer/components/material/MusicCover/index.vue'
 export default {
   name: 'MaterialOnlineList',
+  components: { MusicCover },
   props: {
     list: {
       type: Array,
@@ -196,6 +200,20 @@ export default {
     const rightClickSelectedIndex = ref(-1)
     const dom_listContent = ref(null)
     const listRef = ref(null)
+    const qualityRevision = ref(0)
+    const getQualityTag = (item) => {
+      qualityRevision.value
+      return getRawQualityTag(item)
+    }
+    const handleVisibleChange = ({ startIndex, endIndex }) => {
+      const visibleList = props.list.slice(startIndex, endIndex)
+      prefetchVisibleMusicQuality(visibleList, (item) => {
+        if (props.listId) {
+          void updateListMusics([{ id: props.listId, musicInfo: item }])
+        }
+        qualityRevision.value++
+      })
+    }
     const playerInfo = computed(() => ({
       isPlayList: !!props.listId && (
         playMusicInfo.listId == props.listId ||
@@ -385,6 +403,7 @@ export default {
       getMusicArtists,
       getMusicAlbum,
       getQualityTag,
+      handleVisibleChange,
       openArtist,
       openAlbum,
     }

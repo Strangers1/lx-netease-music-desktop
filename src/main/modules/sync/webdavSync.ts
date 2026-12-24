@@ -1,5 +1,5 @@
 import { createHash } from 'node:crypto'
-import { mkdir, readdir, readFile, rename, stat, unlink, writeFile } from 'node:fs/promises'
+import { mkdir, readdir, readFile, rename, unlink, writeFile } from 'node:fs/promises'
 import { join } from 'node:path'
 import JSZip from 'jszip'
 import { DOWNLOAD_STATUS, LIST_IDS } from '@common/constants'
@@ -21,6 +21,21 @@ import {
   normalizeUserListOrigin,
   type SyncListData,
 } from './webdavMerge'
+import {
+  isSameUserApis,
+  mergeUserApisThreeWay,
+  normalizeSyncedUserApis,
+  type SyncUserApisData,
+} from './userApisMerge'
+import {
+  hashSyncObject,
+  hashSyncText,
+  isSameHashRecord,
+  mergeFileMapThreeWay,
+  mergeOrderedEntitiesThreeWay,
+  normalizeThemeForSync,
+  stableStringifySync,
+} from './assetMerge'
 
 interface ListsSyncFile {
   version?: string
@@ -55,6 +70,11 @@ interface SyncFingerprint {
 interface WebDAVSyncState {
   listsBase?: LX.List.ListDataFull
   settingsBase?: Record<string, unknown>
+  userApisBase?: SyncUserApisData
+  downloadTasksBase?: SyncedDownloadTask[]
+  themesBase?: LX.Theme[]
+  fontsBase?: Record<string, string>
+  imagesBase?: Record<string, string>
   fingerprints?: Record<string, SyncFingerprint>
 }
 
@@ -126,9 +146,15 @@ const COMMON_SYNC_SETTING_KEYS = [
   'download.writeAlias',
   'search.isShowHotSearch',
   'search.isShowHistorySearch',
+  // 两端共有的同步内容勾选项（不含移动端独有的播放统计与各端本地自动同步开关）
+  'sync.webdav.syncLists',
+  'sync.webdav.syncDownloadTasks',
+  'sync.webdav.syncSettings',
+  'sync.webdav.syncThemes',
+  'sync.webdav.syncImages',
+  'sync.webdav.syncCookies',
 ] as const
 
-let downloadTasksChanged = false
 let isSyncing = false
 let syncTimer: NodeJS.Timeout | null = null
 let isRegistered = false
@@ -138,6 +164,7 @@ let syncStateDirty = false
 let syncStateWriteTimer: NodeJS.Timeout | null = null
 let syncStateWriteChain: Promise<void> = Promise.resolve()
 const dirtyCategories = new Set<SyncDirtyCategory>()
+let cachedLegacyDownloadTasks: { urlKey: string, tasks: SyncedDownloadTask[] | null, at: number } | null = null
 
 const getSyncState = (): WebDAVSyncState => {
   if (syncStateCache) return syncStateCache
@@ -198,12 +225,6 @@ const getSyncFingerprints = (): Record<string, SyncFingerprint> => {
   return fingerprints && typeof fingerprints === 'object' ? fingerprints : {}
 }
 
-const getSyncFingerprint = (path: string): SyncFingerprint | null => {
-  const entry = getSyncFingerprints()[path]
-  if (!entry || entry.remoteUrl !== getWebdavUrlKey()) return null
-  return entry
-}
-
 const saveSyncFingerprint = (path: string, entry: Omit<SyncFingerprint, 'remoteUrl'>) => {
   const fingerprints = {
     ...getSyncFingerprints(),
@@ -216,18 +237,6 @@ const saveSyncFingerprint = (path: string, entry: Omit<SyncFingerprint, 'remoteU
 }
 
 const hashString = (value: string) => createHash('sha256').update(value).digest('hex')
-const hashBuffer = (value: Buffer) => createHash('sha256').update(value).digest('hex')
-const hashSyncFiles = (files: Array<{ name: string, data: Buffer }>, extra?: string) => {
-  const hash = createHash('sha256')
-  hash.update(extra ?? '')
-  for (const file of [...files].sort((a, b) => a.name.localeCompare(b.name))) {
-    hash.update('\0name\0')
-    hash.update(file.name)
-    hash.update('\0data\0')
-    hash.update(file.data)
-  }
-  return hash.digest('hex')
-}
 
 const normalizeUserApisForSync = (data: UserApisSyncData): UserApisSyncData => {
   const scripts = data.scripts && typeof data.scripts === 'object' ? data.scripts : {}
@@ -239,11 +248,6 @@ const normalizeUserApisForSync = (data: UserApisSyncData): UserApisSyncData => {
   }
 }
 const hashUserApisData = (data: UserApisSyncData) => hashString(JSON.stringify(normalizeUserApisForSync(data)))
-const hashCookiesData = (cookies: Record<string, unknown>) => hashString(JSON.stringify(cookies))
-
-const setDownloadTasksChanged = (changed: boolean) => {
-  downloadTasksChanged = changed
-}
 
 const setSyncing = (syncing: boolean) => {
   isSyncing = syncing
@@ -263,18 +267,6 @@ const getRemoteDownloadTasksFilePath = () => getRemotePath('download-tasks.json'
 const getRemoteCookiesFilePath = () => getRemotePath('cookies.json')
 const getRemoteThemesFilePath = () => getRemotePath('themes.zip')
 const getRemoteImagesFilePath = () => getRemotePath('images.zip')
-
-const getRemoteMetaKey = (meta: webdav.WebDAVFileMeta | null): string | null => {
-  if (!meta) return null
-  if (!meta.exists) return 'missing'
-  // 至少需要 ETag 或 Last-Modified，避免仅凭文件大小误判内容未变
-  if (!meta.etag && !meta.lastModified) return null
-  return [
-    meta.etag ? `etag:${meta.etag}` : '',
-    meta.lastModified ? `mtime:${meta.lastModified}` : '',
-    meta.size != null ? `size:${meta.size}` : '',
-  ].filter(Boolean).join('|')
-}
 
 const getSelection = (): WebDAVSelection => ({
   lists: !!global.lx.appSetting['sync.webdav.syncLists'],
@@ -323,6 +315,12 @@ const BOOLEAN_COMMON_SETTING_KEYS = new Set<string>([
   'download.writeAlias',
   'search.isShowHotSearch',
   'search.isShowHistorySearch',
+  'sync.webdav.syncLists',
+  'sync.webdav.syncDownloadTasks',
+  'sync.webdav.syncSettings',
+  'sync.webdav.syncThemes',
+  'sync.webdav.syncImages',
+  'sync.webdav.syncCookies',
 ])
 
 // 桌面端与移动端音质命名不同（flac24bit/wav/ape → hires、192k → 320k），写入云端前统一成移动端可识别的档位
@@ -488,16 +486,6 @@ const getLocalDownloadTasksForSync = async(): Promise<SyncedDownloadTask[]> => {
   })))
 }
 
-const mergeDownloadTasks = (
-  localTasks: SyncedDownloadTask[],
-  remoteTasks?: SyncedDownloadTask[],
-) => {
-  const taskMap = new Map<string, SyncedDownloadTask>()
-  for (const task of normalizeDownloadTasksForSync(remoteTasks ?? [])) taskMap.set(task.id, task)
-  for (const task of normalizeDownloadTasksForSync(localTasks)) taskMap.set(task.id, task)
-  return [...taskMap.values()].sort((a, b) => b.createdAt - a.createdAt)
-}
-
 const getDownloadTaskFileExt = (task: SyncedDownloadTask): LX.Download.FileExt => {
   const ext = task.fileName.match(/\.([^.\\/]+)$/)?.[1]?.toLowerCase()
   switch (ext) {
@@ -546,30 +534,6 @@ const toRemoteSyncedDownloadTask = (task: SyncedDownloadTask): LX.Download.ListI
   }
 }
 
-const applyRemoteDownloadTasks = async(remoteTasks?: SyncedDownloadTask[]) => {
-  if (!remoteTasks) return
-  const localTasks = await global.lx.worker.dbService.getDownloadList()
-  const remoteTaskMap = new Map(normalizeDownloadTasksForSync(remoteTasks).map(task => [task.id, task]))
-  const mergedTasks: LX.Download.ListItem[] = []
-
-  for (const localTask of localTasks) {
-    const remoteTask = remoteTaskMap.get(localTask.id)
-    if (localTask.isRemoteSynced && remoteTask) {
-      mergedTasks.push(toRemoteSyncedDownloadTask(remoteTask))
-    } else if (!localTask.isRemoteSynced) {
-      mergedTasks.push(localTask)
-    }
-    remoteTaskMap.delete(localTask.id)
-  }
-
-  mergedTasks.push(...[...remoteTaskMap.values()]
-    .sort((a, b) => b.createdAt - a.createdAt)
-    .map(toRemoteSyncedDownloadTask))
-
-  await global.lx.worker.dbService.downloadInfoOverwrite(mergedTasks)
-  sendEvent(WIN_MAIN_RENDERER_EVENT_NAME.download_list_overwrite, mergedTasks)
-}
-
 const setLocalListData = async(listData: LX.List.ListDataFull) => {
   await global.lx.event_list.list_data_overwrite(listData, true)
 }
@@ -585,17 +549,23 @@ const readRemoteLists = async(path = getRemoteListsFilePath()) => {
   if (!parsed || typeof parsed !== 'object' || !parsed.data || typeof parsed.data !== 'object') {
     throw new Error('云端歌单文件格式无效')
   }
-  return normalizeRemoteListsData(parsed)
+  const remoteMeta = normalizeRemoteListsData(parsed)
+  // 记住云端歌单是否内嵌旧版下载任务：后续独立任务同步若刚读过歌单，就不必再次下载 playlists.json
+  cachedLegacyDownloadTasks = {
+    urlKey: getWebdavUrlKey(),
+    tasks: Array.isArray(remoteMeta.downloadTasks) ? remoteMeta.downloadTasks : null,
+    at: Date.now(),
+  }
+  return remoteMeta
 }
 
 const uploadLists = async(
   path: string,
   listsData: LX.List.ListDataFull,
-  remoteExtraData?: Pick<ListsSyncFile, 'playHistory' | 'playStats' | 'downloadTasks'>,
 ): Promise<number> => {
   const normalizedLists = normalizeUserListOrigin(listsData as unknown as SyncListData) as unknown as LX.List.ListDataFull
   const timestamp = Date.now()
-  const selection = getSelection()
+  // playlists.json 只保存歌单，下载任务写入独立文件；旧版内嵌字段会在首次同步时被清理
   const dataObject: ListsSyncFile = {
     version: '2',
     lastModified: timestamp,
@@ -605,27 +575,17 @@ const uploadLists = async(
       updatedAt: timestamp,
     },
   }
-  if (selection.downloadTasks) {
-    const localDownloadTasks = await getLocalDownloadTasksForSync()
-    // 无论本地是否有变更都合并云端下载任务，避免空列表/本地删除覆盖手机端任务
-    if (downloadTasksChanged) log.info('[WebDAV Sync] Download tasks changed locally, keep merging with cloud tasks before upload')
-    dataObject.downloadTasks = mergeDownloadTasks(localDownloadTasks, remoteExtraData?.downloadTasks)
-  } else if (remoteExtraData?.downloadTasks?.length) {
-    dataObject.downloadTasks = remoteExtraData.downloadTasks
-  }
-  // 保留移动端写入的播放统计/历史，避免桌面端上传时丢失
-  if (remoteExtraData?.playHistory) dataObject.playHistory = remoteExtraData.playHistory
-  if (remoteExtraData?.playStats) dataObject.playStats = remoteExtraData.playStats
   await webdav.uploadFile(path, JSON.stringify(dataObject))
   return timestamp
 }
 
-const applyCommonSettingsToLocal = (settings: Record<string, unknown>) => {
+const applyCommonSettingsToLocal = (settings: Record<string, unknown>, skipApiSource = false) => {
   const updates: Record<string, unknown> = {}
   const current = global.lx.appSetting as unknown as Record<string, unknown>
   const localCommon = pickCommonSettings(global.lx.appSetting)
   for (const key of COMMON_SYNC_SETTING_KEYS) {
     if (!Object.prototype.hasOwnProperty.call(settings, key)) continue
+    if (key === 'common.apiSource' && skipApiSource) continue
     // 云端值与本地规范化后的值一致时无需改动本地原始设置（例如本地沿用历史音质别名）
     if (isSameValue(localCommon[key], settings[key])) continue
     let value = settings[key]
@@ -699,8 +659,13 @@ const syncListsCore = async(): Promise<{ timestamp: number | null, uploaded: boo
     appliedLocal = true
   }
 
-  if (!remoteData || !isSameListData(merged as unknown as SyncListData, remote as unknown as SyncListData)) {
-    const timestamp = await uploadLists(getRemoteListsFilePath(), merged, remoteData ?? undefined)
+  const hasLegacyExtras = !!remoteData && (
+    Array.isArray(remoteData.playStats) ||
+    Array.isArray(remoteData.playHistory) ||
+    Array.isArray(remoteData.downloadTasks)
+  )
+  if (!remoteData || !isSameListData(merged as unknown as SyncListData, remote as unknown as SyncListData) || hasLegacyExtras) {
+    const timestamp = await uploadLists(getRemoteListsFilePath(), merged)
     saveSyncState({ listsBase: merged })
     return { timestamp, uploaded: true, appliedLocal, remoteData }
   }
@@ -725,7 +690,16 @@ const syncSettingsCore = async(): Promise<{ timestamp: number | null, uploaded: 
   const merged = mergeCommonSettingsThreeWay(base, localCommon, remoteCommon, COMMON_SYNC_SETTING_KEYS)
   if (!Object.keys(merged).length) return { timestamp: null, uploaded: false }
 
-  applyCommonSettingsToLocal(merged)
+  const apiList = getApiList()
+  const localApiSource = global.lx.appSetting['common.apiSource']
+  const mergedApiSource = merged['common.apiSource']
+  // 选中的自定义音源在本机不存在时不应用也不回写，避免覆盖另一端的有效选择
+  const canUseMergedApiSource = mergedApiSource === undefined ||
+    mergedApiSource === localApiSource ||
+    typeof mergedApiSource !== 'string' ||
+    !mergedApiSource.startsWith('user_api') ||
+    apiList.some(api => api.id === mergedApiSource)
+  applyCommonSettingsToLocal(merged, !canUseMergedApiSource)
 
   const remoteSame = !!remoteFile &&
     (!remoteFile.data || Object.keys(remoteFile.data).every(key => (COMMON_SYNC_SETTING_KEYS as readonly string[]).includes(key))) &&
@@ -746,71 +720,97 @@ const syncSettingsCore = async(): Promise<{ timestamp: number | null, uploaded: 
     }))
     uploaded = true
   }
-  saveSyncState({ settingsBase: merged })
+  const nextSettingsBase: Record<string, unknown> = { ...merged }
+  if (!canUseMergedApiSource && mergedApiSource !== undefined) {
+    nextSettingsBase['common.apiSource'] = localApiSource ?? ''
+  }
+  saveSyncState({ settingsBase: nextSettingsBase })
   return { timestamp, uploaded }
 }
 
-const uploadUserApis = async(path: string, force = false): Promise<number | null> => {
-  const data = normalizeUserApisForSync(await getApiDataForSync())
-  if (!data.list.length && !Object.keys(data.scripts ?? {}).length) {
-    log.info('[WebDAV Sync] Local user APIs are empty, skip uploading user_apis.json to avoid overwriting cloud data')
-    return null
+const toSyncUserApisData = (data: UserApisSyncData): SyncUserApisData =>
+  normalizeSyncedUserApis(data) ?? { list: [], scripts: {} }
+
+const readRemoteUserApis = async(): Promise<{ data: SyncUserApisData, lastModified?: number } | null> => {
+  const content = await webdav.downloadFile(getRemoteUserApisFilePath())
+  if (!content) return null
+  const parsed = parseJsonSafe(content)
+  if (!parsed || typeof parsed !== 'object' || !('data' in parsed)) {
+    throw new Error('云端音源文件格式无效')
   }
-  const contentHash = hashUserApisData(data)
-  const previous = getSyncFingerprint(path)
-  if (!force && previous?.hash === contentHash) {
-    log.info('[WebDAV Sync] user_apis.json unchanged, skip uploading')
-    return null
+  const normalized = normalizeSyncedUserApis(parsed.data)
+  if (!normalized) throw new Error('云端音源数据格式无效')
+  return {
+    data: normalized,
+    lastModified: typeof parsed.lastModified === 'number' ? parsed.lastModified : undefined,
   }
-  const timestamp = Date.now()
-  await webdav.uploadFile(path, JSON.stringify({
-    version: '2',
-    lastModified: timestamp,
-    data,
-  }))
-  saveSyncFingerprint(path, { hash: contentHash, updatedAt: timestamp })
-  return timestamp
 }
 
-const uploadCookies = async(force = false): Promise<number | null> => {
-  const remotePath = getRemoteCookiesFilePath()
-  const cookies = getLocalCookiesForSync()
-  if (!Object.keys(cookies).length) {
-    log.info('[WebDAV Sync] Local cookies are empty, skip uploading cookies.json to avoid overwriting cloud cookies')
-    return null
-  }
-  const contentHash = hashCookiesData(cookies)
-  const previous = getSyncFingerprint(remotePath)
-  if (!force && previous?.hash === contentHash) {
-    log.info('[WebDAV Sync] cookies.json unchanged, skip uploading')
-    return null
-  }
-  const timestamp = Date.now()
-  await webdav.uploadFile(remotePath, JSON.stringify({
-    version: '3',
-    lastModified: timestamp,
-    data: {
-      cookies,
-    },
-  }))
-  saveSyncFingerprint(remotePath, { hash: contentHash, updatedAt: timestamp })
-  return timestamp
-}
-
-const readDirectoryFiles = async(dirPath: string, prefix: string) => {
-  let names: string[]
+// 音源三方双向合并：本地卸载/更新插件与云端音源变更都能同步，且不会被旧云端数据复活
+const syncUserApisCore = async(options: { force?: boolean } = {}): Promise<{ timestamp: number | null, uploaded: boolean }> => {
+  const local = toSyncUserApisData(await getApiDataForSync())
+  let remoteFile: { data: SyncUserApisData, lastModified?: number } | null
   try {
-    names = await readdir(dirPath)
-  } catch {
-    return []
+    remoteFile = await readRemoteUserApis()
+  } catch (err: any) {
+    throw new Error(`读取云端音源失败，已取消音源同步以避免覆盖云端数据: ${err?.message ?? err}`)
   }
+  const state = getSyncState()
+  // 云端文件缺失视为“尚未上传”，不按删除处理，避免云端音源文件误删时清空本地插件
+  const merged = remoteFile
+    ? mergeUserApisThreeWay(state.userApisBase, local, remoteFile.data)
+    : local
+  const hasRemoteFile = !!remoteFile
+  const mergedHas = merged.list.length > 0
+  if (!mergedHas && !hasRemoteFile) {
+    saveSyncState({ userApisBase: merged })
+    return { timestamp: null, uploaded: false }
+  }
+
+  if (!isSameUserApis(local, merged)) {
+    overwriteApiDataForSync(merged as unknown as UserApisSyncData)
+  }
+
+  const remoteSame = hasRemoteFile && isSameUserApis(remoteFile!.data, merged)
+  let timestamp = remoteFile?.lastModified ?? null
+  let uploaded = false
+  const shouldUpload = hasRemoteFile
+    ? !remoteSame || (options.force === true && mergedHas)
+    : mergedHas
+  if (shouldUpload) {
+    const nextTimestamp = Date.now()
+    const path = getRemoteUserApisFilePath()
+    await webdav.uploadFile(path, JSON.stringify({
+      version: '2',
+      lastModified: nextTimestamp,
+      data: {
+        list: merged.list,
+        scripts: merged.scripts,
+      },
+    }))
+    saveSyncFingerprint(path, {
+      hash: hashUserApisData(merged as unknown as UserApisSyncData),
+      updatedAt: nextTimestamp,
+    })
+    timestamp = nextTimestamp
+    uploaded = true
+  }
+  saveSyncState({ userApisBase: merged })
+  return { timestamp, uploaded }
+}
+
+const readDirectoryFiles = async(dirPath: string, prefix: string): Promise<Array<{ name: string, data: Buffer }>> => {
   const files: Array<{ name: string, data: Buffer }> = []
-  for (const name of names) {
-    const fullPath = join(dirPath, name)
-    const fileStat = await stat(fullPath).catch(() => null)
-    if (!fileStat?.isFile()) continue
-    files.push({ name: `${prefix}/${name}`, data: await readFile(fullPath) })
+  const walk = async(absoluteDir: string, relativeDir: string) => {
+    const entries = await readdir(absoluteDir, { withFileTypes: true }).catch(() => [])
+    for (const entry of entries) {
+      const relative = `${relativeDir}/${entry.name}`
+      const absolute = join(absoluteDir, entry.name)
+      if (entry.isDirectory()) await walk(absolute, relative)
+      else if (entry.isFile()) files.push({ name: relative, data: await readFile(absolute) })
+    }
   }
+  await walk(dirPath, prefix)
   return files
 }
 
@@ -819,24 +819,13 @@ const isSafeZipPath = (entryPath: string) => {
   return segments.length > 0 && !segments.some(segment => segment === '.' || segment === '..' || segment.includes(':'))
 }
 
-// 与移动端 zipUtils.ts 的 parseZip 兼容：必须使用 STORE（method 0）且关闭数据描述符（flags bit 3），
-// 让本地文件头中直接写入 CRC 和文件大小，否则移动端只能看到空文件或找不到 themes.json / manifest.json。
-const generateMobileCompatibleZip = async(zip: JSZip): Promise<Buffer> => {
-  return zip.generateAsync({
-    type: 'nodebuffer',
-    compression: 'STORE',
-    streamFiles: false,
-  })
-}
-
-// 校验压缩包是否能被移动端自定义 parseZip 解析（仅支持 STORE=0 且不能使用数据描述符）
+// 与移动端 zipUtils.ts 的 parseZip 兼容：必须使用 STORE（method 0）且关闭数据描述符（flags bit 3）
 const isMobileCompatibleZip = (buffer: Buffer, metadataName: string): boolean => {
   let pos = 0
   let foundMetadata = false
   let entryCount = 0
   while (pos + 30 <= buffer.length) {
     const signature = buffer.readUInt32LE(pos)
-    // 本地文件头结束后是中央目录（0x02014b50）与 EOCD（0x06054b50），都表示本地条目已遍历完
     if (signature === 0x06054b50 || signature === 0x02014b50) break
     if (signature !== 0x04034b50) return false
     const flags = buffer.readUInt16LE(pos + 6)
@@ -866,291 +855,433 @@ const isMobileCompatibleZip = (buffer: Buffer, metadataName: string): boolean =>
   return foundMetadata && entryCount > 0
 }
 
-const loadZipForMerge = async(content: Buffer | null, path: string): Promise<JSZip | null> => {
-  if (!content) return null
-  if (!content.length) {
-    log.warn(`[WebDAV Sync] Cloud zip ${path} is empty, ignore it when merging`)
-    return null
-  }
-  try {
-    return await JSZip.loadAsync(content)
-  } catch (err: any) {
-    log.warn(`[WebDAV Sync] Cloud zip ${path} is invalid, ignore it when merging: ${err?.message ?? err}`)
-    return null
-  }
-}
-
-const getZipDirectoryFiles = async(zip: JSZip | null, prefixes: string[]) => {
-  const files = new Map<string, Buffer>()
-  if (!zip) return files
-  for (const entry of Object.values(zip.files)) {
-    if (entry.dir) continue
-    const normalizedName = entry.name.replace(/\\/g, '/')
-    if (!prefixes.some(prefix => normalizedName.startsWith(prefix))) continue
-    if (!isSafeZipPath(normalizedName)) continue
-    files.set(normalizedName, await entry.async('nodebuffer') as Buffer)
-  }
-  return files
-}
-
-const saveZipFingerprint = (path: string, localHash: string, remoteKey: string | null, contentHash?: string) => {
-  saveSyncFingerprint(path, {
-    localHash,
-    ...(remoteKey ? { remoteKey } : {}),
-    ...(contentHash ? { hash: contentHash } : {}),
+const generateMobileCompatibleZip = async(zip: JSZip): Promise<Buffer> => {
+  return zip.generateAsync({
+    type: 'nodebuffer',
+    compression: 'STORE',
+    streamFiles: false,
   })
 }
 
-const uploadThemesZip = async(force = false): Promise<number | null> => {
-  const remotePath = getRemoteThemesFilePath()
-  const localThemes = getAllThemes().userThemes ?? []
-  const localFontFiles = await readDirectoryFiles(join(global.lxDataPath, 'fonts'), 'fonts')
-  const localHash = hashSyncFiles(localFontFiles, JSON.stringify(localThemes))
-  const previous = getSyncFingerprint(remotePath)
-
-  let remoteKey: string | null = null
-  if (!force) {
-    remoteKey = getRemoteMetaKey(await webdav.getFileMeta(remotePath))
-    if (previous?.localHash === localHash && remoteKey && previous.remoteKey === remoteKey) {
-      log.info('[WebDAV Sync] themes.zip unchanged, skip sync')
-      return null
-    }
+const collectLocalFilesMap = async(dirs: Array<[string, string]>): Promise<Record<string, string>> => {
+  const result: Record<string, string> = {}
+  for (const [dir, prefix] of dirs) {
+    const files = await readDirectoryFiles(join(global.lxDataPath, dir), prefix)
+    for (const file of files) result[file.name] = file.data.toString('base64')
   }
-
-  const timestamp = Date.now()
-  const remoteContent = await webdav.downloadFileBuffer(remotePath)
-  const remoteContentHash = remoteContent ? hashBuffer(remoteContent) : undefined
-  const remoteCompatible = remoteContent ? isMobileCompatibleZip(remoteContent, 'themes.json') : false
-  if (!force && previous?.localHash === localHash && remoteContentHash && previous.hash === remoteContentHash) {
-    log.info('[WebDAV Sync] themes.zip content unchanged, skip merge and upload')
-    saveZipFingerprint(remotePath, localHash, remoteKey ?? previous.remoteKey ?? null, remoteContentHash)
-    return null
-  }
-
-  if (!localThemes.length && !localFontFiles.length) {
-    if (!remoteContent || remoteCompatible) {
-      log.info('[WebDAV Sync] Local themes/fonts are empty, skip uploading themes.zip to avoid overwriting cloud themes')
-      saveZipFingerprint(remotePath, localHash, remoteKey, remoteContentHash)
-      return null
-    }
-    log.warn('[WebDAV Sync] Cloud themes.zip is not compatible with mobile parseZip, re-encode it in STORE format')
-  }
-
-  const remoteZip = await loadZipForMerge(remoteContent, remotePath)
-  const remoteThemeMap = new Map<string, LX.Theme>()
-  if (remoteZip) {
-    const metadata = remoteZip.file('themes.json') as { async: (type: 'string') => Promise<string | Buffer> } | null
-    if (metadata) {
-      const parsed = parseJsonSafe(await metadata.async('string') as string)
-      const remoteThemesData = parsed?.data?.themesData ?? parsed?.data
-      if (Array.isArray(remoteThemesData)) {
-        for (const [index, theme] of (remoteThemesData as LX.Theme[]).entries()) {
-          if (!theme || typeof theme !== 'object') continue
-          const key = String((theme as any).id ?? (theme as any).name ?? `remote-${index}`)
-          remoteThemeMap.set(key, theme)
-        }
-      }
-    }
-  }
-
-  const localThemeMap = new Map<string, LX.Theme>()
-  for (const [index, theme] of localThemes.entries()) {
-    if (!theme || typeof theme !== 'object') continue
-    const key = String((theme as any).id ?? (theme as any).name ?? `local-${index}`)
-    localThemeMap.set(key, theme)
-  }
-  const themeMap = new Map(remoteThemeMap)
-  for (const [key, theme] of localThemeMap) themeMap.set(key, theme)
-
-  const remoteFontMap = await getZipDirectoryFiles(remoteZip, ['fonts/'])
-  const fontMap = new Map(remoteFontMap)
-  for (const file of localFontFiles) fontMap.set(file.name, file.data)
-
-  let uploadReason = !remoteContent ? 'cloud file missing' : !remoteCompatible ? 'cloud zip incompatible' : !remoteZip ? 'cloud zip invalid' : ''
-  if (!uploadReason) {
-    for (const [key, theme] of localThemeMap) {
-      if (!isSameValue(remoteThemeMap.get(key), theme)) {
-        uploadReason = `theme ${key} changed`
-        break
-      }
-    }
-  }
-  if (!uploadReason) {
-    for (const file of localFontFiles) {
-      const remoteData = remoteFontMap.get(file.name)
-      if (!remoteData || Buffer.compare(remoteData, file.data) !== 0) {
-        uploadReason = `font ${file.name} changed`
-        break
-      }
-    }
-  }
-  if (!uploadReason) {
-    log.info('[WebDAV Sync] themes.zip already contains latest local themes/fonts, skip uploading')
-    saveZipFingerprint(remotePath, localHash, remoteKey, remoteContentHash)
-    return null
-  }
-  log.info(`[WebDAV Sync] Uploading themes.zip (${uploadReason})`)
-
-  const zip = new JSZip()
-  zip.file('themes.json', JSON.stringify({
-    version: '3',
-    lastModified: timestamp,
-    data: {
-      themesData: [...themeMap.values()],
-    },
-  }), { createFolders: false })
-  for (const [name, data] of fontMap) zip.file(name, data, { createFolders: false })
-  const buffer = await generateMobileCompatibleZip(zip)
-  await webdav.uploadFile(remotePath, buffer, 'application/zip')
-  saveZipFingerprint(remotePath, localHash, getRemoteMetaKey(await webdav.getFileMeta(remotePath)), hashBuffer(buffer))
-  return timestamp
+  return result
 }
 
-const uploadImagesZip = async(force = false): Promise<number | null> => {
-  const remotePath = getRemoteImagesFilePath()
-  const localImageFiles = [
-    ...await readDirectoryFiles(join(global.lxDataPath, 'theme_images'), 'theme_images'),
-    ...await readDirectoryFiles(join(global.lxDataPath, 'backgrounds'), 'backgrounds'),
-  ]
-  const localHash = hashSyncFiles(localImageFiles)
-  const previous = getSyncFingerprint(remotePath)
-
-  let remoteKey: string | null = null
-  if (!force) {
-    remoteKey = getRemoteMetaKey(await webdav.getFileMeta(remotePath))
-    if (previous?.localHash === localHash && remoteKey && previous.remoteKey === remoteKey) {
-      log.info('[WebDAV Sync] images.zip unchanged, skip sync')
-      return null
-    }
-  }
-
-  const timestamp = Date.now()
-  const remoteContent = await webdav.downloadFileBuffer(remotePath)
-  const remoteContentHash = remoteContent ? hashBuffer(remoteContent) : undefined
-  const remoteCompatible = remoteContent ? isMobileCompatibleZip(remoteContent, 'manifest.json') : false
-  if (!force && previous?.localHash === localHash && remoteContentHash && previous.hash === remoteContentHash) {
-    log.info('[WebDAV Sync] images.zip content unchanged, skip merge and upload')
-    saveZipFingerprint(remotePath, localHash, remoteKey ?? previous.remoteKey ?? null, remoteContentHash)
-    return null
-  }
-
-  if (!localImageFiles.length) {
-    if (!remoteContent || remoteCompatible) {
-      log.info('[WebDAV Sync] Local theme images/backgrounds are empty, skip uploading images.zip to avoid overwriting cloud images')
-      saveZipFingerprint(remotePath, localHash, remoteKey, remoteContentHash)
-      return null
-    }
-    log.warn('[WebDAV Sync] Cloud images.zip is not compatible with mobile parseZip, re-encode it in STORE format')
-  }
-
-  const remoteZip = await loadZipForMerge(remoteContent, remotePath)
-  const remoteImageMap = await getZipDirectoryFiles(remoteZip, ['theme_images/', 'backgrounds/'])
-  const imageMap = new Map(remoteImageMap)
-  for (const file of localImageFiles) imageMap.set(file.name, file.data)
-
-  let needsUpload = !remoteContent || !remoteCompatible || !remoteZip
-  if (!needsUpload) {
-    for (const file of localImageFiles) {
-      const remoteData = remoteImageMap.get(file.name)
-      if (!remoteData || Buffer.compare(remoteData, file.data) !== 0) {
-        needsUpload = true
-        break
-      }
-    }
-  }
-  if (!needsUpload) {
-    log.info('[WebDAV Sync] images.zip already contains latest local images/backgrounds, skip uploading')
-    saveZipFingerprint(remotePath, localHash, remoteKey, remoteContentHash)
-    return null
-  }
-
-  const zip = new JSZip()
-  zip.file('manifest.json', JSON.stringify({
-    version: '3',
-    lastModified: timestamp,
-    data: {},
-  }), { createFolders: false })
-  for (const [name, data] of imageMap) zip.file(name, data, { createFolders: false })
-  const buffer = await generateMobileCompatibleZip(zip)
-  await webdav.uploadFile(remotePath, buffer, 'application/zip')
-  saveZipFingerprint(remotePath, localHash, getRemoteMetaKey(await webdav.getFileMeta(remotePath)), hashBuffer(buffer))
-  return timestamp
+const getFileHashMap = (files: Record<string, string>): Record<string, string> => {
+  const map: Record<string, string> = {}
+  for (const [name, content] of Object.entries(files)) map[name] = hashSyncText(content)
+  return map
 }
 
-const extractZipDirectory = async(zip: JSZip, zipPrefix: string, localDir: string) => {
-  let count = 0
-  for (const file of Object.values(zip.files)) {
-    if (file.dir || !file.name.startsWith(zipPrefix)) continue
-    const relativePath = file.name.replace(/\\/g, '/').slice(zipPrefix.length).replace(/^\/+/, '')
-    if (!relativePath || !isSafeZipPath(relativePath)) continue
-    const targetPath = join(localDir, ...relativePath.split('/'))
+const applyMergedFilesToLocal = async(
+  dirs: Array<[string, string]>,
+  localFiles: Record<string, string>,
+  mergedHashes: Record<string, string>,
+  remoteFiles: Record<string, string>,
+  picks: Record<string, 'local' | 'remote'>,
+) => {
+  for (const name of Object.keys(localFiles)) {
+    if (Object.prototype.hasOwnProperty.call(mergedHashes, name)) continue
+    if (!isSafeZipPath(name)) continue
+    await unlink(join(global.lxDataPath, ...name.split('/'))).catch(() => {})
+  }
+  for (const name of Object.keys(mergedHashes)) {
+    if (picks[name] !== 'remote') continue
+    const content = remoteFiles[name]
+    if (content == null || !isSafeZipPath(name)) continue
+    const targetPath = join(global.lxDataPath, ...name.split('/'))
     await mkdir(join(targetPath, '..'), { recursive: true })
-    await writeFile(targetPath, await file.async('nodebuffer') as Buffer)
-    count++
+    await writeFile(targetPath, Buffer.from(content, 'base64'))
   }
-  return count
+  void dirs
 }
 
-const applyRemoteThemesZip = async() => {
-  const content = await webdav.downloadFileBuffer(getRemoteThemesFilePath())
-  if (!content) {
-    log.info('[WebDAV Sync] Cloud themes.zip not found, skip themes restore')
-    return
+const getThemeKey = (theme: LX.Theme): string =>
+  (theme && String((theme as any).id || '')) ||
+  (theme && String((theme as any).name || ''))
+const getThemeHash = (theme: LX.Theme): string =>
+  hashSyncObject(normalizeThemeForSync(theme))
+const toThemeHashMap = (list: LX.Theme[]) => {
+  const map: Record<string, string> = {}
+  for (const theme of list) map[getThemeKey(theme)] = getThemeHash(theme)
+  return map
+}
+
+const parseRemoteThemesZip = async(content: Buffer | null): Promise<{ themes: LX.Theme[], fonts: Record<string, string> } | null> => {
+  if (!content) return null
+  if (!content.length) throw new Error('themes.zip 为空')
+  let zip: JSZip
+  try {
+    zip = await JSZip.loadAsync(content)
+  } catch (err: any) {
+    throw new Error(`themes.zip 解析失败: ${err?.message ?? err}`)
   }
-  if (!content.length) throw new Error('云端 themes.zip 为空，已取消恢复以避免破坏本地主题')
-  const zip = await JSZip.loadAsync(content)
   const metadata = zip.file('themes.json') as { async: (type: 'string') => Promise<string | Buffer> } | null
   if (!metadata) throw new Error('themes.zip 缺少 themes.json')
   const parsed = parseJsonSafe(await metadata.async('string') as string)
-  const themesData = parsed?.data?.themesData ?? parsed?.data
-  if (!Array.isArray(themesData)) throw new Error('themes.zip 中的主题数据格式无效')
-  const fontCount = await extractZipDirectory(zip, 'fonts/', join(global.lxDataPath, 'fonts'))
-  setAllThemes(themesData as LX.Theme[])
-  global.lx.event_app.theme_change()
-  log.info(`[WebDAV Sync] Restored ${themesData.length} themes and ${fontCount} font files`)
+  const rawThemes = parsed?.data?.themesData ?? (Array.isArray(parsed?.data) ? parsed.data : parsed?.themesData)
+  if (!Array.isArray(rawThemes)) throw new Error('themes.zip 中的主题列表格式无效')
+  const fonts: Record<string, string> = {}
+  for (const entry of Object.values(zip.files)) {
+    if (entry.dir) continue
+    const name = entry.name.replace(/\\/g, '/')
+    if (!name.startsWith('fonts/') || !isSafeZipPath(name)) continue
+    fonts[name] = ((await entry.async('nodebuffer')) as Buffer).toString('base64')
+  }
+  return { themes: rawThemes as LX.Theme[], fonts }
 }
 
-const applyRemoteImagesZip = async() => {
-  const content = await webdav.downloadFileBuffer(getRemoteImagesFilePath())
-  if (!content) {
-    log.info('[WebDAV Sync] Cloud images.zip not found, skip images restore')
-    return
+const syncThemesCore = async(): Promise<{ timestamp: number | null, uploaded: boolean, appliedLocal: boolean }> => {
+  const remotePath = getRemoteThemesFilePath()
+  const remoteContent = await webdav.downloadFileBuffer(remotePath)
+  let remote: { themes: LX.Theme[], fonts: Record<string, string> } | null
+  try {
+    remote = await parseRemoteThemesZip(remoteContent)
+  } catch (err: any) {
+    throw new Error(`读取云端主题失败，已取消同步以避免覆盖云端数据: ${err?.message ?? err}`)
   }
-  if (!content.length) throw new Error('云端 images.zip 为空，已取消恢复以避免破坏本地图片')
-  const zip = await JSZip.loadAsync(content)
+  const localThemes = getAllThemes().userThemes ?? []
+  const localFonts = await collectLocalFilesMap([['fonts', 'fonts']])
+  const localFontHashes = getFileHashMap(localFonts)
+  const state = getSyncState()
+  let mergedThemes: LX.Theme[]
+  let fontPlan: { hashes: Record<string, string>, picks: Record<string, 'local' | 'remote'> }
+  if (!remote) {
+    mergedThemes = localThemes.slice()
+    fontPlan = {
+      hashes: localFontHashes,
+      picks: Object.fromEntries(Object.keys(localFontHashes).map(key => [key, 'local' as const])),
+    }
+  } else {
+    mergedThemes = mergeOrderedEntitiesThreeWay(
+      state.themesBase,
+      localThemes,
+      remote.themes,
+      getThemeKey,
+      getThemeHash,
+    )
+    fontPlan = mergeFileMapThreeWay(state.fontsBase, localFontHashes, getFileHashMap(remote.fonts))
+  }
+
+  const themesChangedLocal = stableStringifySync(localThemes) !== stableStringifySync(mergedThemes)
+  const fontsChangedLocal = !isSameHashRecord(localFontHashes, fontPlan.hashes)
+  let appliedLocal = false
+  if (themesChangedLocal || fontsChangedLocal) {
+    isApplyingRemoteSync = true
+    try {
+      if (themesChangedLocal) {
+        setAllThemes(mergedThemes)
+        global.lx.event_app.theme_change()
+      }
+      if (fontsChangedLocal) {
+        await applyMergedFilesToLocal(
+          [['fonts', 'fonts']],
+          localFonts,
+          fontPlan.hashes,
+          remote?.fonts ?? {},
+          remote ? fontPlan.picks : {},
+        )
+      }
+    } finally {
+      isApplyingRemoteSync = false
+    }
+    appliedLocal = true
+  }
+
+  const mergedEmpty = !mergedThemes.length && !Object.keys(fontPlan.hashes).length
+  const mobileCompatible = !remoteContent || isMobileCompatibleZip(remoteContent, 'themes.json')
+  const remoteSame = !!remote &&
+    mobileCompatible &&
+    isSameHashRecord(toThemeHashMap(mergedThemes), toThemeHashMap(remote.themes)) &&
+    isSameHashRecord(fontPlan.hashes, getFileHashMap(remote.fonts))
+  let uploaded = false
+  let timestamp: number | null = remote ? (remoteContent ? Date.now() : null) : null
+  if ((!remote && !mergedEmpty) || (remote && !remoteSame)) {
+    timestamp = Date.now()
+    const zip = new JSZip()
+    zip.file('themes.json', JSON.stringify({
+      version: '3',
+      lastModified: timestamp,
+      data: { themesData: mergedThemes },
+    }), { createFolders: false })
+    for (const name of Object.keys(fontPlan.hashes)) {
+      const content = fontPlan.picks[name] === 'remote' ? remote?.fonts[name] : localFonts[name]
+      if (content == null || !isSafeZipPath(name)) continue
+      zip.file(name, Buffer.from(content, 'base64'), { createFolders: false })
+    }
+    const buffer = await generateMobileCompatibleZip(zip)
+    await webdav.uploadFile(remotePath, buffer, 'application/zip')
+    uploaded = true
+  }
+  saveSyncState({ themesBase: mergedThemes, fontsBase: fontPlan.hashes })
+  return { timestamp, uploaded, appliedLocal }
+}
+
+const parseRemoteImagesZip = async(content: Buffer | null): Promise<{ images: Record<string, string> } | null> => {
+  if (!content) return null
+  if (!content.length) throw new Error('images.zip 为空')
+  let zip: JSZip
+  try {
+    zip = await JSZip.loadAsync(content)
+  } catch (err: any) {
+    throw new Error(`images.zip 解析失败: ${err?.message ?? err}`)
+  }
   if (!zip.file('manifest.json')) throw new Error('images.zip 缺少 manifest.json')
-  const themeImageCount = await extractZipDirectory(zip, 'theme_images/', join(global.lxDataPath, 'theme_images'))
-  const backgroundCount = await extractZipDirectory(zip, 'backgrounds/', join(global.lxDataPath, 'backgrounds'))
-  log.info(`[WebDAV Sync] Restored ${themeImageCount + backgroundCount} theme image files`)
-}
-
-const uploadDownloadTasksFile = async(): Promise<number | null> => {
-  const timestamp = Date.now()
-  const remoteContent = await webdav.downloadFile(getRemoteDownloadTasksFilePath())
-  const remoteData = parseJsonSafe(remoteContent)
-  const remoteTasks = Array.isArray(remoteData?.data?.downloadTasks)
-    ? remoteData.data.downloadTasks
-    : Array.isArray(remoteData?.downloadTasks)
-      ? remoteData.downloadTasks
-      : Array.isArray(remoteData?.data)
-        ? remoteData.data
-        : undefined
-  const localTasks = await getLocalDownloadTasksForSync()
-  const merged = mergeDownloadTasks(localTasks, remoteTasks)
-  if (!merged.length) {
-    log.info('[WebDAV Sync] Local and cloud download tasks are both empty, skip uploading download-tasks.json')
-    return null
+  const images: Record<string, string> = {}
+  for (const entry of Object.values(zip.files)) {
+    if (entry.dir) continue
+    const name = entry.name.replace(/\\/g, '/')
+    if (name === 'manifest.json') continue
+    if (!name.startsWith('theme_images/') && !name.startsWith('backgrounds/')) continue
+    if (!isSafeZipPath(name)) continue
+    images[name] = ((await entry.async('nodebuffer')) as Buffer).toString('base64')
   }
-  await webdav.uploadFile(getRemoteDownloadTasksFilePath(), JSON.stringify({
-    version: '3',
-    lastModified: timestamp,
-    data: {
-      downloadTasks: merged,
-    },
-  }))
-  return timestamp
+  return { images }
 }
 
+const syncImagesCore = async(): Promise<{ timestamp: number | null, uploaded: boolean, appliedLocal: boolean }> => {
+  const remotePath = getRemoteImagesFilePath()
+  const remoteContent = await webdav.downloadFileBuffer(remotePath)
+  let remote: { images: Record<string, string> } | null
+  try {
+    remote = await parseRemoteImagesZip(remoteContent)
+  } catch (err: any) {
+    throw new Error(`读取云端图片失败，已取消同步以避免覆盖云端数据: ${err?.message ?? err}`)
+  }
+  const localImages = await collectLocalFilesMap([['theme_images', 'theme_images'], ['backgrounds', 'backgrounds']])
+  const localHashes = getFileHashMap(localImages)
+  const state = getSyncState()
+  const plan = remote
+    ? mergeFileMapThreeWay(state.imagesBase, localHashes, getFileHashMap(remote.images))
+    : {
+        hashes: localHashes,
+        picks: Object.fromEntries(Object.keys(localHashes).map(key => [key, 'local' as const])),
+      }
+  const mergedEmpty = !Object.keys(plan.hashes).length
+  const changedLocal = !isSameHashRecord(localHashes, plan.hashes)
+  let appliedLocal = false
+  if (changedLocal) {
+    isApplyingRemoteSync = true
+    try {
+      await applyMergedFilesToLocal(
+        [['theme_images', 'theme_images'], ['backgrounds', 'backgrounds']],
+        localImages,
+        plan.hashes,
+        remote?.images ?? {},
+        remote ? plan.picks : {},
+      )
+    } finally {
+      isApplyingRemoteSync = false
+    }
+    appliedLocal = true
+  }
+
+  const mobileCompatible = !remoteContent || isMobileCompatibleZip(remoteContent, 'manifest.json')
+  const remoteSame = !!remote && mobileCompatible &&
+    isSameHashRecord(plan.hashes, getFileHashMap(remote.images))
+  let uploaded = false
+  let timestamp: number | null = remote ? Date.now() : null
+  if ((!remote && !mergedEmpty) || (remote && !remoteSame)) {
+    timestamp = Date.now()
+    const zip = new JSZip()
+    zip.file('manifest.json', JSON.stringify({
+      version: '3',
+      lastModified: timestamp,
+      data: {},
+    }), { createFolders: false })
+    for (const name of Object.keys(plan.hashes)) {
+      const content = plan.picks[name] === 'remote' ? remote?.images[name] : localImages[name]
+      if (content == null || !isSafeZipPath(name)) continue
+      zip.file(name, Buffer.from(content, 'base64'), { createFolders: false })
+    }
+    const buffer = await generateMobileCompatibleZip(zip)
+    await webdav.uploadFile(remotePath, buffer, 'application/zip')
+    uploaded = true
+  }
+  saveSyncState({ imagesBase: plan.hashes })
+  return { timestamp, uploaded, appliedLocal }
+}
+
+const pickNonEmptyCookies = (source: Record<string, unknown> | null | undefined) => {
+  const cookies: Record<string, string> = {}
+  if (!source) return cookies
+  for (const key of BACKUP_COOKIE_KEYS) {
+    const value = source[key]
+    if (typeof value === 'string' && value.trim()) cookies[key] = value
+  }
+  return cookies
+}
+
+const syncCookiesCore = async(): Promise<{ timestamp: number | null, uploaded: boolean, appliedLocal: boolean }> => {
+  const remotePath = getRemoteCookiesFilePath()
+  let content = await webdav.downloadFile(remotePath)
+  if (!content) content = await webdav.downloadFile(getRemotePath('accounts.json'))
+  let remoteCookies: Record<string, string> = {}
+  let hasRemoteFile = false
+  let remoteLastModified: number | null = null
+  if (content) {
+    hasRemoteFile = true
+    let parsed: any
+    try {
+      parsed = JSON.parse(content)
+    } catch {
+      throw new Error('读取云端 Cookie 失败：cookies.json 格式无效')
+    }
+    if (!parsed || typeof parsed !== 'object') throw new Error('读取云端 Cookie 失败：cookies.json 格式无效')
+    const raw = parsed?.data?.cookies ?? parsed?.data ?? parsed
+    remoteCookies = pickNonEmptyCookies(raw)
+    if (typeof parsed?.lastModified === 'number') remoteLastModified = parsed.lastModified
+  }
+  const localCookies = getLocalCookiesForSync() as Record<string, string>
+  // Cookie 只做非空并集：本地非空优先，空值永不上传也不会清空另一端
+  const merged: Record<string, string> = { ...remoteCookies, ...localCookies }
+  const updates: Record<string, unknown> = {}
+  const current = global.lx.appSetting as unknown as Record<string, unknown>
+  for (const key of Object.keys(merged)) {
+    if (current[key] !== merged[key]) updates[key] = merged[key]
+  }
+  let appliedLocal = false
+  if (Object.keys(updates).length) {
+    isApplyingRemoteSync = true
+    try {
+      global.lx.event_app.update_config(updates as Partial<LX.AppSetting>)
+    } finally {
+      isApplyingRemoteSync = false
+    }
+    appliedLocal = true
+  }
+  let uploaded = false
+  let timestamp: number | null = remoteLastModified
+  const mergedEmpty = !Object.keys(merged).length
+  if (!hasRemoteFile) {
+    if (!mergedEmpty) {
+      timestamp = Date.now()
+      await webdav.uploadFile(remotePath, JSON.stringify({
+        version: '3',
+        lastModified: timestamp,
+        data: { cookies: merged },
+      }))
+      uploaded = true
+    }
+  } else if (stableStringifySync(merged) !== stableStringifySync(remoteCookies)) {
+    timestamp = Date.now()
+    await webdav.uploadFile(remotePath, JSON.stringify({
+      version: '3',
+      lastModified: timestamp,
+      data: { cookies: merged },
+    }))
+    uploaded = true
+  }
+  return { timestamp, uploaded, appliedLocal }
+}
+
+const readRemoteDownloadTasksFile = async(): Promise<{
+  downloadTasks: SyncedDownloadTask[]
+  fromStandalone: boolean
+  lastModified: number
+} | null> => {
+  const content = await webdav.downloadFile(getRemoteDownloadTasksFilePath())
+  if (content) {
+    const parsed = parseJsonSafe(content)
+    if (!parsed || typeof parsed !== 'object' || !parsed.data || typeof parsed.data !== 'object') {
+      throw new Error('云端下载任务文件格式无效')
+    }
+    return {
+      downloadTasks: normalizeDownloadTasksForSync(Array.isArray(parsed.data.downloadTasks) ? parsed.data.downloadTasks : []),
+      fromStandalone: true,
+      lastModified: typeof parsed.lastModified === 'number' ? parsed.lastModified : 0,
+    }
+  }
+  // 兼容旧版本：下载任务内嵌在 playlists.json 中；同一轮同步刚读过歌单时直接复用，避免重复下载大文件
+  const isFreshLegacyCache = !!cachedLegacyDownloadTasks &&
+    cachedLegacyDownloadTasks.urlKey === getWebdavUrlKey() &&
+    Date.now() - cachedLegacyDownloadTasks.at < 10 * 1000
+  if (isFreshLegacyCache) {
+    const tasks = cachedLegacyDownloadTasks!.tasks
+    if (!tasks) return null
+    return {
+      downloadTasks: normalizeDownloadTasksForSync(tasks),
+      fromStandalone: false,
+      lastModified: 0,
+    }
+  }
+  let listsContent = await webdav.downloadFile(getRemoteListsFilePath())
+  if (!listsContent) listsContent = await webdav.downloadFile(getRemotePath('lists.json'))
+  if (!listsContent) return null
+  const parsed = parseJsonSafe(listsContent)
+  if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.downloadTasks)) return null
+  return {
+    downloadTasks: normalizeDownloadTasksForSync(parsed.downloadTasks),
+    fromStandalone: false,
+    lastModified: typeof parsed.lastModified === 'number' ? parsed.lastModified : 0,
+  }
+}
+
+const syncDownloadTasksCore = async(): Promise<{ timestamp: number | null, uploaded: boolean, appliedLocal: boolean }> => {
+  let remoteFile: Awaited<ReturnType<typeof readRemoteDownloadTasksFile>>
+  try {
+    remoteFile = await readRemoteDownloadTasksFile()
+  } catch (err: any) {
+    throw new Error(`读取云端下载任务失败，已取消同步以避免覆盖云端数据: ${err?.message ?? err}`)
+  }
+  const localNormalized = await getLocalDownloadTasksForSync()
+  const state = getSyncState()
+  const merged = normalizeDownloadTasksForSync(
+    remoteFile
+      ? mergeOrderedEntitiesThreeWay(
+        state.downloadTasksBase,
+        localNormalized,
+        remoteFile.downloadTasks,
+        task => task.id,
+        task => hashSyncObject(task),
+      )
+      : localNormalized,
+  ).sort((a, b) => b.createdAt - a.createdAt)
+
+  let appliedLocal = false
+  if (stableStringifySync(localNormalized) !== stableStringifySync(merged)) {
+    const localTasks = await global.lx.worker.dbService.getDownloadList()
+    const localTaskMap = new Map(localTasks.map(task => [task.id, task]))
+    const nextTasks: LX.Download.ListItem[] = merged.map(task => {
+      const localTask = localTaskMap.get(task.id)
+      if (localTask && !localTask.isRemoteSynced) return localTask
+      return toRemoteSyncedDownloadTask(task)
+    })
+    await global.lx.worker.dbService.downloadInfoOverwrite(nextTasks)
+    sendEvent(WIN_MAIN_RENDERER_EVENT_NAME.download_list_overwrite, nextTasks)
+    appliedLocal = true
+  }
+
+  const mergedEmpty = !merged.length
+  let uploaded = false
+  let timestamp: number | null = remoteFile?.lastModified ?? null
+  if (!remoteFile) {
+    if (!mergedEmpty) {
+      timestamp = Date.now()
+      await webdav.uploadFile(getRemoteDownloadTasksFilePath(), JSON.stringify({
+        version: '3',
+        lastModified: timestamp,
+        data: { downloadTasks: merged },
+      }))
+      uploaded = true
+    }
+  } else if (!remoteFile.fromStandalone || stableStringifySync(merged) !== stableStringifySync(remoteFile.downloadTasks)) {
+    timestamp = Date.now()
+    await webdav.uploadFile(getRemoteDownloadTasksFilePath(), JSON.stringify({
+      version: '3',
+      lastModified: timestamp,
+      data: { downloadTasks: merged },
+    }))
+    uploaded = true
+  }
+  saveSyncState({ downloadTasksBase: merged })
+  return { timestamp, uploaded, appliedLocal }
+}
 const readRemoteSettingsFile = async(): Promise<SettingsSyncFile | null> => {
   let remoteSettingsContent = await webdav.downloadFile(getRemoteSettingsFilePath())
   if (remoteSettingsContent == null) {
@@ -1176,125 +1307,6 @@ const assertWebdavConfigured = () => {
   }
 }
 
-const applyRemoteUserApis = async() => {
-  const remotePath = getRemoteUserApisFilePath()
-  const remoteUserApisContent = await webdav.downloadFile(remotePath)
-  if (!remoteUserApisContent) return
-  const remoteApisData = parseJsonSafe(remoteUserApisContent) as { data?: UserApisSyncData } | null
-  const data = remoteApisData?.data
-  if (!data || !Array.isArray(data.list) || !data.list.length) {
-    log.info('[WebDAV Sync] Cloud user_apis.json is empty or invalid, skip restoring to avoid clearing local user APIs')
-    return
-  }
-  const normalized = normalizeUserApisForSync({
-    list: data.list,
-    scripts: data.scripts && typeof data.scripts === 'object' ? data.scripts : {},
-  })
-  overwriteApiDataForSync(normalized)
-  saveSyncFingerprint(remotePath, { hash: hashUserApisData(normalized), updatedAt: Date.now() })
-}
-
-const applyRemoteCookies = async() => {
-  const remotePath = getRemoteCookiesFilePath()
-  const remoteCookiesContent = await webdav.downloadFile(remotePath)
-  if (!remoteCookiesContent) return
-  const remoteCookiesData = parseJsonSafe(remoteCookiesContent)
-  const cookies = remoteCookiesData?.data?.cookies ?? remoteCookiesData?.data ?? null
-  if (!cookies || typeof cookies != 'object') return
-  const updates: Record<string, unknown> = {}
-  const syncedCookies: Record<string, string> = {}
-  for (const key of BACKUP_COOKIE_KEYS) {
-    if (typeof cookies[key] == 'string' && cookies[key].trim()) {
-      updates[key] = cookies[key]
-      syncedCookies[key] = cookies[key]
-    }
-  }
-  if (Object.keys(updates).length) {
-    isApplyingRemoteSync = true
-    try {
-      global.lx.event_app.update_config(updates as Partial<LX.AppSetting>)
-    } finally {
-      isApplyingRemoteSync = false
-    }
-    saveSyncFingerprint(remotePath, { hash: hashCookiesData(syncedCookies), updatedAt: Date.now() })
-  }
-}
-
-const getRemoteDownloadTasks = async(fallbackData?: ListsSyncFile | null) => {
-  const downloadTasks = fallbackData?.downloadTasks
-  if (Array.isArray(downloadTasks)) return downloadTasks
-  const remoteContent = await webdav.downloadFile(getRemoteDownloadTasksFilePath())
-  if (!remoteContent) return undefined
-  const remoteData = parseJsonSafe(remoteContent)
-  if (Array.isArray(remoteData?.data?.downloadTasks)) return remoteData.data.downloadTasks
-  if (Array.isArray(remoteData?.downloadTasks)) return remoteData.downloadTasks
-  if (Array.isArray(remoteData?.data)) return remoteData.data
-  return undefined
-}
-
-export const manualUploadSettingsAndApis = async() => {
-  assertWebdavConfigured()
-  if (isSyncing) throw new Error('正在同步中，请稍后...')
-  setSyncing(true)
-  try {
-    await syncSettingsCore()
-    await uploadUserApis(getRemoteUserApisFilePath(), true)
-  } finally {
-    await flushSyncState()
-    setSyncing(false)
-  }
-}
-
-export const manualDownloadSettingsAndApis = async() => {
-  assertWebdavConfigured()
-  if (isSyncing) throw new Error('正在同步中，请稍后...')
-  setSyncing(true)
-  try {
-    await syncSettingsCore()
-    await applyRemoteUserApis()
-  } finally {
-    await flushSyncState()
-    setSyncing(false)
-  }
-  return {
-    userApiList: getApiList(),
-  }
-}
-
-export const manualUploadLists = async() => {
-  assertWebdavConfigured()
-  if (isSyncing) throw new Error('正在同步中，请稍后...')
-  setSyncing(true)
-  try {
-    const result = await syncListsCore()
-    if (result.timestamp == null) throw new Error('本地和云端均无可同步的歌单数据')
-    setDownloadTasksChanged(false)
-    return { timestamp: result.timestamp }
-  } finally {
-    await flushSyncState()
-    setSyncing(false)
-  }
-}
-
-export const manualDownloadLists = async() => {
-  assertWebdavConfigured()
-  if (isSyncing) throw new Error('正在同步中，请稍后...')
-  setSyncing(true)
-  try {
-    const result = await syncListsCore()
-    if (result.timestamp != null) {
-      const remoteData = result.remoteData
-      if (remoteData?.downloadTasks) await applyRemoteDownloadTasks(remoteData.downloadTasks)
-      global.lx.event_app.update_config({ 'sync.webdav.lastSyncTimeLists': result.timestamp })
-    }
-    setDownloadTasksChanged(false)
-    return { timestamp: result.timestamp }
-  } finally {
-    await flushSyncState()
-    setSyncing(false)
-  }
-}
-
 interface UploadBackupOptions {
   categories?: Iterable<SyncDirtyCategory>
   force?: boolean
@@ -1315,6 +1327,34 @@ const isCategorySelected = (category: SyncDirtyCategory, selection: WebDAVSelect
   return category === 'userApis' ? selection.settings : selection[category]
 }
 
+const runSyncCategories = async(
+  categories: Set<SyncDirtyCategory>,
+  options: { force?: boolean } = {},
+): Promise<number | null> => {
+  if (!categories.size) return null
+  setSyncing(true)
+  try {
+    let timestamp: number | null = null
+    const take = (result: { timestamp: number | null }) => {
+      if (result.timestamp != null) timestamp = Math.max(timestamp ?? 0, result.timestamp)
+    }
+    if (categories.has('userApis')) take(await syncUserApisCore({ force: options.force === true }))
+    if (categories.has('settings')) take(await syncSettingsCore())
+    if (categories.has('lists')) take(await syncListsCore())
+    if (categories.has('downloadTasks')) take(await syncDownloadTasksCore())
+    if (categories.has('cookies')) take(await syncCookiesCore())
+    if (categories.has('themes')) take(await syncThemesCore())
+    if (categories.has('images')) take(await syncImagesCore())
+    if (timestamp != null) {
+      global.lx.event_app.update_config({ 'sync.webdav.lastSyncTimeLists': timestamp })
+    }
+    return timestamp
+  } finally {
+    await flushSyncState()
+    setSyncing(false)
+  }
+}
+
 const uploadSelectedBackup = async(options: UploadBackupOptions = {}): Promise<number | null> => {
   if (isSyncing) return null
   const selection = getSelection()
@@ -1324,49 +1364,8 @@ const uploadSelectedBackup = async(options: UploadBackupOptions = {}): Promise<n
     : getSelectedDirtyCategories(selection)
   const categories = new Set(requestedCategories.filter(category => isCategorySelected(category, selection)))
   if (!categories.size) return null
-  // 歌单文件内嵌 downloadTasks，下载任务变化时一并同步歌单以保持手机端读取一致
-  if (categories.has('downloadTasks') && selection.lists) categories.add('lists')
-
-  setSyncing(true)
-  try {
-    const force = options.force === true
-    let timestamp = 0
-    if (categories.has('lists')) {
-      const result = await syncListsCore()
-      if (result.timestamp != null) timestamp = Math.max(timestamp, result.timestamp)
-    }
-    if (categories.has('settings')) {
-      const result = await syncSettingsCore()
-      if (result.timestamp != null) timestamp = Math.max(timestamp, result.timestamp)
-    }
-    if (categories.has('userApis')) {
-      const apiTimestamp = await uploadUserApis(getRemoteUserApisFilePath(), force)
-      if (apiTimestamp != null) timestamp = Math.max(timestamp, apiTimestamp)
-    }
-    if (categories.has('downloadTasks')) {
-      const taskTimestamp = await uploadDownloadTasksFile()
-      if (taskTimestamp != null) timestamp = Math.max(timestamp, taskTimestamp)
-    }
-    if (categories.has('cookies')) {
-      const cookieTimestamp = await uploadCookies(force)
-      if (cookieTimestamp != null) timestamp = Math.max(timestamp, cookieTimestamp)
-    }
-    if (categories.has('themes')) {
-      const themeTimestamp = await uploadThemesZip(force)
-      if (themeTimestamp != null) timestamp = Math.max(timestamp, themeTimestamp)
-    }
-    if (categories.has('images')) {
-      const imageTimestamp = await uploadImagesZip(force)
-      if (imageTimestamp != null) timestamp = Math.max(timestamp, imageTimestamp)
-    }
-    if (!timestamp) timestamp = Date.now()
-    global.lx.event_app.update_config({ 'sync.webdav.lastSyncTimeLists': timestamp })
-    if (categories.has('downloadTasks') || categories.has('lists')) setDownloadTasksChanged(false)
-    return timestamp
-  } finally {
-    await flushSyncState()
-    setSyncing(false)
-  }
+  const timestamp = await runSyncCategories(categories, { force: options.force })
+  return timestamp ?? Date.now()
 }
 
 export const manualUploadSelected = async() => {
@@ -1374,82 +1373,60 @@ export const manualUploadSelected = async() => {
   if (!hasSelection(getSelection())) throw new Error('请至少选择一项同步内容')
   if (isSyncing) throw new Error('正在同步中，请稍后...')
   const timestamp = await uploadSelectedBackup({ force: true })
-  if (timestamp == null) throw new Error('上传失败')
+  if (timestamp == null) throw new Error('同步失败')
   return { timestamp }
-}
-
-const downloadSelectedBackup = async(selection: WebDAVSelection) => {
-  let lastTimestamp = Date.now()
-  let remoteLists: ListsSyncFile | null = null
-
-  if (selection.lists) {
-    const result = await syncListsCore()
-    if (result.timestamp != null) lastTimestamp = Math.max(lastTimestamp, result.timestamp)
-    if (result.timestamp == null) throw new Error('云端未找到歌单文件')
-    remoteLists = result.remoteData
-  }
-
-  if (selection.downloadTasks) {
-    const remoteTasks = await getRemoteDownloadTasks(remoteLists)
-    if (remoteTasks?.length) {
-      await applyRemoteDownloadTasks(remoteTasks)
-      setDownloadTasksChanged(false)
-    }
-  }
-
-  if (selection.settings) {
-    const result = await syncSettingsCore()
-    if (result.timestamp != null) lastTimestamp = Math.max(lastTimestamp, result.timestamp)
-    await applyRemoteUserApis()
-  }
-
-  if (selection.cookies) await applyRemoteCookies()
-  if (selection.themes) await applyRemoteThemesZip()
-  if (selection.images) await applyRemoteImagesZip()
-
-  global.lx.event_app.update_config({ 'sync.webdav.lastSyncTimeLists': lastTimestamp })
 }
 
 export const manualDownloadSelected = async() => {
   assertWebdavConfigured()
-  const selection = getSelection()
-  if (!hasSelection(selection)) throw new Error('请至少选择一项同步内容')
+  if (!hasSelection(getSelection())) throw new Error('请至少选择一项同步内容')
   if (isSyncing) throw new Error('正在同步中，请稍后...')
-  setSyncing(true)
-  try {
-    await downloadSelectedBackup(selection)
-  } finally {
-    await flushSyncState()
-    setSyncing(false)
+  // 下载按钮同样执行双向合并并写回两端，避免旧的“原样覆盖”语义
+  const timestamp = await uploadSelectedBackup({ force: true })
+  if (timestamp == null) throw new Error('同步失败')
+  return {
+    timestamp,
+    userApiList: getApiList(),
   }
+}
+
+export const manualUploadSettingsAndApis = async() => {
+  assertWebdavConfigured()
+  if (isSyncing) throw new Error('正在同步中，请稍后...')
+  const result = await runSyncCategories(new Set<SyncDirtyCategory>(['userApis', 'settings']), { force: true })
+  if (result == null) throw new Error('本地和云端均无可同步的设置数据')
+}
+
+export const manualDownloadSettingsAndApis = async() => {
+  assertWebdavConfigured()
+  if (isSyncing) throw new Error('正在同步中，请稍后...')
+  await runSyncCategories(new Set<SyncDirtyCategory>(['userApis', 'settings']))
   return {
     userApiList: getApiList(),
   }
 }
 
-export const triggerWebDAVSync = async(isManual = false) => {
-  if (isSyncing) return
-  if (!global.lx.appSetting['sync.webdav.url']) return
-  if (!isManual && !isAutoSyncEnabled()) return
-  if (!isManual && !global.lx.appSetting['sync.webdav.syncLists']) return
+const runListsSync = async() => {
+  assertWebdavConfigured()
+  if (isSyncing) throw new Error('正在同步中，请稍后...')
+  const selection = getSelection()
+  const categories = new Set<SyncDirtyCategory>(['lists'])
+  if (selection.downloadTasks) categories.add('downloadTasks')
+  const timestamp = await runSyncCategories(categories)
+  if (timestamp == null) throw new Error('本地和云端均无可同步的歌单数据')
+  return { timestamp }
+}
 
-  setSyncing(true)
-  try {
-    const result = await syncListsCore()
-    if (result.timestamp != null) {
-      const remoteData = result.remoteData
-      if (remoteData?.downloadTasks) await applyRemoteDownloadTasks(remoteData.downloadTasks)
-      global.lx.event_app.update_config({ 'sync.webdav.lastSyncTimeLists': result.timestamp })
-    } else if (isManual) {
-      log.info('[WebDAV Sync] Local and cloud lists are both empty, skip sync')
-    }
-    setDownloadTasksChanged(false)
-  } catch (err: any) {
-    log.error('[WebDAV Sync] Sync failed:', err.stack ?? err.message)
-    throw err
-  } finally {
-    await flushSyncState()
-    setSyncing(false)
+export const manualUploadLists = runListsSync
+export const manualDownloadLists = runListsSync
+
+export const triggerWebDAVSync = async(isManual = false) => {
+  if (!global.lx.appSetting['sync.webdav.url']) return
+  if (isSyncing) return
+  if (isManual) {
+    await uploadSelectedBackup({ force: true })
+  } else {
+    await uploadSelectedBackup({ categories: ['lists'] })
   }
 }
 
@@ -1502,7 +1479,6 @@ const markListsChanged = () => {
 
 export const markDownloadTasksChanged = () => {
   if (!global.lx.appSetting['sync.webdav.syncDownloadTasks']) return
-  setDownloadTasksChanged(true)
   markCategoriesChanged(['downloadTasks'])
 }
 
@@ -1525,11 +1501,7 @@ const getAutoSyncWeekKey = (date = new Date()) => {
 }
 
 /**
- * 按 LX-X 移动端一致的更新频率执行启动时自动同步（双向合并后写回）：
- * - startup: 每次启动同步
- * - daily: 每天首次启动同步
- * - weekly: 每周首次启动同步
- * - realtime: 启动时同步一次以拉取另一端离线期间的修改，之后由本地数据变更 3 秒防抖触发
+ * 按 LX-X 移动端一致的更新频率执行启动时自动同步（双向合并后写回）
  */
 export const triggerScheduledWebDAVSync = async(): Promise<boolean> => {
   if (!isAutoSyncEnabled()) return false
@@ -1554,6 +1526,16 @@ export const triggerScheduledWebDAVSync = async(): Promise<boolean> => {
   return true
 }
 
+let lastPeriodicSyncAt = 0
+export const triggerPeriodicWebDAVSync = async(force = false): Promise<boolean> => {
+  if (!isAutoSyncEnabled() || !hasSelection(getSelection())) return false
+  if (isSyncing) return false
+  const now = Date.now()
+  if (!force && now - lastPeriodicSyncAt < 10 * 60 * 1000) return false
+  lastPeriodicSyncAt = now
+  return (await uploadSelectedBackup()) != null
+}
+
 const markListsChangedIfLocal = async(isRemote?: boolean) => {
   if (!isRemote) markListsChanged()
 }
@@ -1561,6 +1543,11 @@ const markListsChangedIfLocal = async(isRemote?: boolean) => {
 export const registerWebDAVSync = () => {
   if (isRegistered) return
   isRegistered = true
+  setInterval(() => {
+    void triggerPeriodicWebDAVSync().catch(err => {
+      log.error('[WebDAV Sync] Periodic sync failed:', err.stack ?? err.message)
+    })
+  }, 10 * 60 * 1000).unref()
 
   global.lx.event_list.on('list_data_overwrite', async(_listData, isRemote) => {
     await markListsChangedIfLocal(isRemote)

@@ -4,7 +4,6 @@
       type="button"
       :class="[$style.btn, isSwitching && $style.switching]"
       :aria-label="$t('player__play_quality')"
-      :title="$t('player__play_quality')"
     >
       <span :class="[$style.badge, $style[btnBadgeClass]]">{{ btnLabel }}</span>
     </button>

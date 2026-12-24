@@ -2,7 +2,7 @@
   <div :class="$style.playListBtn">
     <button
       ref="dom_btn" type="button" :class="[$style.btn, btnClass]"
-      :aria-label="$t('player__play_list')" :title="`${$t('player__play_list')} (${listLength})`" @click.stop="handleShowPopup"
+      :aria-label="$t('player__play_list')" @click.stop="handleShowPopup"
     >
       <svg version="1.1" xmlns="http://www.w3.org/2000/svg" xlink="http://www.w3.org/1999/xlink" :height="iconHeight" viewBox="0 0 24 24" space="preserve">
         <use xlink:href="#icon-play-list" />
@@ -55,11 +55,18 @@
                   <path fill="currentColor" d="M8 6a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm8-14a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4zm0 7a2 2 0 1 0 0-4 2 2 0 0 0 0 4z" />
                 </svg>
               </span>
-              <span :class="$style.listIndex">{{ String(index + 1).padStart(3, '0') }}</span>
+              <span :class="$style.listIndex">{{ index + 1 }}</span>
               <img v-if="itemPic(item)" loading="lazy" :class="$style.listPic" :src="itemPic(item)" :alt="item.name" @error="handlePicError">
               <span v-else :class="$style.listPic" aria-hidden="true"></span>
               <div :class="$style.listInfo">
-                <span :class="$style.listName">{{ item.name }}</span>
+                <div :class="$style.listNameRow">
+                  <span :class="$style.listName">{{ item.name }}</span>
+                  <span
+                    v-if="item.music?.source != 'local' && item.qualityTag.quality"
+                    class="no-select badge"
+                    :class="[item.qualityTag.className, $style.listQualityBadge]"
+                  >{{ item.qualityTag.label }}</span>
+                </div>
                 <span :class="$style.listSinger">{{ item.singer }}</span>
               </div>
               <span :class="$style.listTime">{{ item.interval || '--/--' }}</span>
@@ -89,6 +96,7 @@ import { showToast } from '@renderer/utils/showToast'
 import { useI18n } from '@renderer/plugins/i18n'
 import { dialog } from '@renderer/plugins/Dialog'
 import { getPicUrl as getOnlinePicUrl } from '@renderer/core/music/online'
+import { getQualityTag } from '@renderer/utils/quality'
 
 const playlistPicCache = new Map()
 const playlistPicFetching = new Map()
@@ -152,6 +160,7 @@ export default {
         interval: music?.interval ?? '',
         meta: music?.meta ?? {},
         music,
+        qualityTag: getQualityTag(music),
         pic: music?.meta?.picUrl || playlistPicCache.get(key) || '',
       }
     }
@@ -253,6 +262,20 @@ export default {
     watch(() => playInfo.playerListId, () => { void refreshList() }, { immediate: true })
     watch(() => playMusicInfo.musicInfo?.id, () => { void refreshList() })
 
+    const scrollToCurrent = () => {
+      const scrollEl = dom_scrollList.value
+      const ul = dom_list.value
+      if (!scrollEl || !ul) return
+      const index = Number(playInfo.playerPlayIndex)
+      if (!Number.isInteger(index) || index < 0 || index >= ul.children.length) return
+      const row = ul.children[index]
+      const rowTop = row.offsetTop
+      const rowHeight = row.offsetHeight || 46
+      const centeredTop = rowTop - Math.max(0, (scrollEl.clientHeight - rowHeight) / 2)
+      const maxScrollTop = Math.max(0, scrollEl.scrollHeight - scrollEl.clientHeight)
+      scrollEl.scrollTop = Math.max(0, Math.min(centeredTop, maxScrollTop))
+    }
+
     let leaveTimer = null
     const handleShowPopup = async(evt) => {
       evt.stopPropagation()
@@ -267,6 +290,7 @@ export default {
       await refreshList()
       isShowPopup.value = true
       await nextTick()
+      scrollToCurrent()
       loadVisiblePics()
     }
 
@@ -574,6 +598,7 @@ export default {
       isShowPopup,
       dom_btn,
       dom_list,
+      dom_scrollList,
       dom_save_input,
       playList_,
       listLength,
@@ -837,10 +862,12 @@ export default {
 
     .listIndex {
       flex: none;
-      width: 2.6em;
+      min-width: 1.6em;
+      width: auto;
       text-align: right;
       opacity: .4;
       font-size: 11px;
+      font-variant-numeric: tabular-nums;
     }
 
     .listPic {
@@ -861,10 +888,29 @@ export default {
       gap: 2px;
     }
 
+    .listNameRow {
+      display: flex;
+      flex-flow: row nowrap;
+      align-items: center;
+      gap: 4px;
+      min-width: 0;
+    }
+
     .listName {
+      flex: 0 1 auto;
+      min-width: 0;
       overflow: hidden;
       text-overflow: ellipsis;
       white-space: nowrap;
+    }
+
+    .listQualityBadge {
+      flex: none;
+      padding: 1px 3px;
+      font-size: 10px;
+      font-weight: 600;
+      line-height: 1.2;
+      background-color: transparent;
     }
 
     .listSinger {

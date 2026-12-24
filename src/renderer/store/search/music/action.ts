@@ -1,7 +1,7 @@
 import { markRaw } from '@common/utils/vueTools'
 import music from '@renderer/utils/musicSdk'
 import { deduplicationList, toNewMusicInfo } from '@renderer/utils'
-import { sortInsert, similar } from '@common/utils/common'
+import { similar } from '@common/utils/common'
 import { createTtlCache, createCancelError, isCancelError, raceWithAbort } from '@renderer/utils/requestCache'
 import { registerMemoryCache } from '@renderer/utils/memoryCacheRegistry'
 
@@ -48,21 +48,88 @@ const searchSource = async(source: LX.OnlineSource, text: string, page: number, 
 }
 
 
+const SEARCH_NOISE_PATTERN_CN = /(伴奏|纯音乐|卡拉ok|ktv|混音|翻唱|现场版|钢琴版|吉他版|消音|铃声|片段|加速版|减速版|女生版|男生版|烟嗓版|试听版|dj版)/
+const SEARCH_NOISE_PATTERN_EN = /\b(dj|remix|cover|live|inst|instrumental|karaoke)\b/
+
+const normalizeSearchText = (value?: string) => (value ?? '')
+  .normalize('NFKC')
+  .toLowerCase()
+  .replace(/[’'`~!@#$%^&*()\-_=+[\]{};:"\\|,.<>/?，。！？、；：“”‘’（）【】《》·•]/g, ' ')
+  .replace(/\s+/g, ' ')
+  .trim()
+
+const compactSearchText = (value: string) => value.replace(/\s+/g, '')
+
+const isNoiseVersion = (text: string, keywordCompact: string) => {
+  if (!text) return false
+  if (SEARCH_NOISE_PATTERN_CN.test(keywordCompact) || SEARCH_NOISE_PATTERN_EN.test(keywordCompact)) return false
+  return SEARCH_NOISE_PATTERN_CN.test(text) || SEARCH_NOISE_PATTERN_EN.test(text)
+}
+
+const scoreSearchItem = (item: LX.Music.MusicInfo, keywordCompact: string, tokens: string[]) => {
+  const title = compactSearchText(normalizeSearchText(item.name))
+  const singer = compactSearchText(normalizeSearchText(item.singer))
+  const album = compactSearchText(normalizeSearchText(item.meta?.albumName))
+  const combo = title + singer + album
+  let score = 0
+
+  if (title) {
+    if (title === keywordCompact) score += 1200
+    else if (title.startsWith(keywordCompact)) score += 980
+    else if (title.includes(keywordCompact)) score += 820
+    else if (keywordCompact.includes(title)) score += Math.round(0.42 * 1200 * title.length / keywordCompact.length)
+    // 多关键词查询（如“歌手 歌名”）时，歌名完整命中其中一个关键词应该获得高权重
+    if (tokens.length > 1 && tokens.includes(title)) score += 900
+    score += Math.round(similar(keywordCompact, title) * 120)
+  }
+  if (singer) {
+    if (singer === keywordCompact) score += 780
+    else if (singer.startsWith(keywordCompact)) score += 520
+    else if (singer.includes(keywordCompact)) score += 360
+    else if (singer.length >= 2 && keywordCompact.includes(singer)) score += 260
+    if (tokens.length > 1 && tokens.includes(singer)) score += 650
+    score += Math.round(similar(keywordCompact, singer) * 60)
+  }
+  if (album) {
+    if (album === keywordCompact) score += 120
+    else if (album.includes(keywordCompact)) score += 90
+  }
+
+  if (tokens.length) {
+    let matched = 0
+    for (const token of tokens) {
+      if (combo.includes(token)) matched++
+    }
+    score += Math.round(100 * matched / tokens.length)
+    if (matched === tokens.length) {
+      score += 220
+      if (tokens.length > 1) score += 60
+    }
+  }
+
+  if (isNoiseVersion(title, keywordCompact)) score -= 120
+  return score
+}
+
 /**
- * 按搜索关键词重新排序列表
+ * 按搜索关键词重新排序列表：确定性相关度评分 + 原始顺序作为并列兜底
  * @param list 歌曲列表
  * @param keyword 搜索关键词
  * @returns 排序后的列表
  */
 const handleSortList = (list: LX.Music.MusicInfo[], keyword: string) => {
-  let arr: any[] = []
-  for (const item of list) {
-    sortInsert(arr, {
-      num: similar(keyword, `${item.name} ${item.singer}`),
-      data: item,
-    })
-  }
-  return arr.map(item => item.data).reverse()
+  const keywordText = normalizeSearchText(keyword)
+  const keywordCompact = compactSearchText(keywordText)
+  if (!keywordCompact) return list
+  const tokens = Array.from(new Set(keywordText.split(' ').filter(Boolean)))
+  return list
+    .map((item, index) => ({
+      item,
+      index,
+      score: scoreSearchItem(item, keywordCompact, tokens),
+    }))
+    .sort((a, b) => b.score - a.score || a.index - b.index)
+    .map(entry => entry.item)
 }
 
 const normalizeCoverKeyText = (value?: string) => (value ?? '')

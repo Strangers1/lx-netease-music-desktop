@@ -556,6 +556,10 @@ export const clearAudioCache = async(): Promise<number> => {
   return rendererInvoke<number>(WIN_MAIN_RENDERER_EVENT_NAME.clear_audio_cache)
 }
 
+export const trimAudioCache = async(limitMB?: number): Promise<{ removedCount: number, freedBytes: number }> => {
+  return rendererInvoke<number | undefined, { removedCount: number, freedBytes: number }>(WIN_MAIN_RENDERER_EVENT_NAME.trim_audio_cache, limitMB)
+}
+
 /**
  * 设置窗口大小
  * @param {*} width

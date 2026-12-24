@@ -23,6 +23,8 @@ const defaultSetting: LX.AppSetting = {
   'common.tryAutoUpdate': true,
   'common.showChangeLog': true,
   'common.wy_cookie': '',
+  // 音频缓存大小上限（MB），0 表示不限制；超过后优先清理最久未使用的音频缓存
+  'common.audioCacheLimit': 2048,
   'common.navStatus': {
     nav_songlist: true,
     nav_top: true,

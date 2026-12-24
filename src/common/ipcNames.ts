@@ -55,6 +55,7 @@ const modules = {
     get_web_cache_size: 'get_web_cache_size',
     clear_audio_cache: 'clear_audio_cache',
     get_audio_cache_size: 'get_audio_cache_size',
+    trim_audio_cache: 'trim_audio_cache',
     inited: 'inited',
     show_save_dialog: 'show_save_dialog',
     show_select_dialog: 'show_select_dialog',

@@ -98,6 +98,12 @@ declare global {
        * Netease Cloud Music cookie
        */
       'common.wy_cookie': string
+
+      /**
+       * 音频缓存大小上限（MB），0 表示不限制
+       */
+      'common.audioCacheLimit': number
+
       'common.navStatus': Partial<Record<LX.NavMenuId, boolean>>
 
       /**

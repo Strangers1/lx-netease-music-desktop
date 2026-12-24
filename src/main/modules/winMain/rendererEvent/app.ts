@@ -24,7 +24,7 @@ import {
   showDialog,
   showSaveDialog,
 } from '@main/modules/winMain'
-import { clearAudioCache, getAudioCacheSize } from '../audioCache'
+import { clearAudioCache, getAudioCacheSize, trimAudioCache, type AudioCacheTrimResult } from '../audioCache'
 import { quitApp } from '@main/app'
 import { getAllThemes, removeTheme, saveTheme, setPowerSaveBlocker } from '@main/utils'
 import { openDirInExplorer } from '@common/utils/electron'
@@ -112,6 +112,10 @@ export default () => {
 
   mainHandle<number>(WIN_MAIN_RENDERER_EVENT_NAME.get_audio_cache_size, async() => {
     return getAudioCacheSize()
+  })
+
+  mainHandle<number | undefined, AudioCacheTrimResult>(WIN_MAIN_RENDERER_EVENT_NAME.trim_audio_cache, async({ params }) => {
+    return trimAudioCache(params)
   })
 
   mainOn(WIN_MAIN_RENDERER_EVENT_NAME.open_dev_tools, () => {

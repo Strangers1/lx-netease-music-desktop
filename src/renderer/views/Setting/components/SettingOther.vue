@@ -24,6 +24,16 @@ dd
       | {{ $t('setting__other_audio_cache_label') }}
       span.auto-hidden {{ audioCacheSize }}
     .p
+      | {{ $t('setting__other_audio_cache_limit_label') }}
+      span.auto-hidden
+        base-selection(
+          :list="audioCacheLimitList"
+          :model-value="appSetting['common.audioCacheLimit']"
+          item-key="value"
+          item-name="label"
+          style="--selection-width: 150px;"
+          @update:model-value="handleAudioCacheLimitChange")
+    .p
       base-btn.btn(min :disabled="isDisabledWebCacheClear" @click="handleClearWebCache") {{ $t('setting__other_web_cache_clear_btn') }}
       base-btn.btn(min :disabled="isDisabledAudioCacheClear" @click="handleClearAudioCache") {{ $t('setting__other_audio_cache_clear_btn') }}
 
@@ -84,7 +94,7 @@ dd
 import { ref, computed } from '@common/utils/vueTools'
 import {
   getWebCacheSize, clearWebCache,
-  getAudioCacheSize, clearAudioCache,
+  getAudioCacheSize, clearAudioCache, trimAudioCache,
   getOtherSourceCount, clearOtherSource,
   getMusicUrlCount, clearMusicUrl,
   getLyricRawCount, clearLyricRaw,
@@ -171,6 +181,49 @@ export default {
     }
     refreshAudioCacheSize()
 
+    const audioCacheLimitList = computed(() => [
+      { value: 512, label: '512 MB' },
+      { value: 1024, label: '1 GB' },
+      { value: 2048, label: '2 GB' },
+      { value: 4096, label: '4 GB' },
+      { value: 8192, label: '8 GB' },
+      { value: 10240, label: '10 GB' },
+      { value: 0, label: t('setting__other_audio_cache_limit_unlimited') },
+    ])
+    let audioCacheLimitTaskId = 0
+    const handleAudioCacheLimitChange = async(value) => {
+      updateSetting({ 'common.audioCacheLimit': value })
+      const taskId = ++audioCacheLimitTaskId
+      isDisabledAudioCacheClear.value = true
+      try {
+        const result = await trimAudioCache(value)
+        if (taskId !== audioCacheLimitTaskId) return
+        refreshAudioCacheSize()
+        const currentSize = await getAudioCacheSize().catch(() => 0)
+        if (taskId !== audioCacheLimitTaskId) return
+        const pendingProtected = value > 0 && currentSize > value * 1024 * 1024
+        if (result.removedCount > 0 || pendingProtected) {
+          let message = result.removedCount > 0
+            ? t('setting__other_audio_cache_trim_result', { count: result.removedCount, size: sizeFormate(result.freedBytes) })
+            : ''
+          if (pendingProtected) {
+            const pendingText = t('setting__other_audio_cache_trim_pending')
+            message = message ? `${message} ${pendingText}` : pendingText
+          }
+          void dialog({
+            message,
+            confirmButtonText: t('alert_button_text'),
+          })
+        }
+      } catch (err) {
+        console.error('trim audio cache failed:', err)
+      } finally {
+        if (taskId === audioCacheLimitTaskId) {
+          isDisabledAudioCacheClear.value = false
+          refreshAudioCacheSize()
+        }
+      }
+    }
 
     const otherSourceCount = ref(0)
     const isDisabledOtherSourceCacheClear = ref(false)
@@ -316,6 +369,8 @@ export default {
       handleClearWebCache,
 
       audioCacheSize,
+      audioCacheLimitList,
+      handleAudioCacheLimitChange,
       isDisabledAudioCacheClear,
       handleClearAudioCache,
 

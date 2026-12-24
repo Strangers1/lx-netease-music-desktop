@@ -23,6 +23,22 @@ const ALL_QUALITYS: LX.Quality[] = [
 const MAX_CONCURRENT_DOWNLOADS = 2
 const MIN_AUDIO_FILE_SIZE = 1024
 const DOWNLOAD_TIMEOUT = 10 * 60_000
+const DEFAULT_AUDIO_CACHE_LIMIT_MB = 2048
+const AUDIO_CACHE_RECENT_PROTECT_MS = 15 * 60_000
+const AUDIO_CACHE_TOUCH_THROTTLE_MS = 60_000
+const AUDIO_CACHE_MAX_TRIM_HEADROOM = 200 * 1024 * 1024
+const AUDIO_CACHE_LIMIT_SETTING_KEY = 'common.audioCacheLimit' as const
+
+export interface AudioCacheTrimResult {
+  removedCount: number
+  freedBytes: number
+}
+
+const lastAccessMemory = new Map<string, number>()
+const lastMetaTouchMemory = new Map<string, number>()
+let trimTimer: NodeJS.Timeout | null = null
+let trimChain: Promise<AudioCacheTrimResult> = Promise.resolve({ removedCount: 0, freedBytes: 0 })
+let isAudioCacheConfigListenerRegistered = false
 
 const activeDownloadKeys = new Set<string>()
 const pendingDownloadKeys = new Set<string>()
@@ -69,6 +85,7 @@ export const getCachedAudioUrl = async({ id, quality }: { id: string, quality?: 
   if (!id || !quality) return ''
   const key = getCacheKey(id, quality)
   if (!await isValidAudioFile(key)) return ''
+  touchAudioCacheEntry(key)
   return `lx-audio://audio/${key}`
 }
 
@@ -81,6 +98,165 @@ const writeFileAtomic = async(filePath: string, content: string) => {
     await unlink(tmpPath).catch(() => {})
     throw err
   }
+}
+
+const readAudioCacheMeta = async(key: string): Promise<{ createdAt?: number, lastAccessedAt?: number }> => {
+  try {
+    const meta = JSON.parse(await readFile(getAudioMetaPath(key), 'utf8'))
+    return meta && typeof meta === 'object' ? meta : {}
+  } catch {
+    return {}
+  }
+}
+
+const touchAudioCacheEntry = (key: string) => {
+  const now = Date.now()
+  lastAccessMemory.set(key, now)
+  const lastTouch = lastMetaTouchMemory.get(key) ?? 0
+  if (now - lastTouch < AUDIO_CACHE_TOUCH_THROTTLE_MS) return
+  lastMetaTouchMemory.set(key, now)
+  void (async() => {
+    try {
+      const meta = await readAudioCacheMeta(key)
+      if (typeof meta.createdAt !== 'number' && typeof meta.lastAccessedAt !== 'number') return
+      await writeFileAtomic(getAudioMetaPath(key), JSON.stringify({ ...meta, lastAccessedAt: now }))
+    } catch {}
+  })()
+}
+
+const getAudioCacheLimitMb = (override?: number) => {
+  const value = override != null
+    ? Number(override)
+    : Number(global.lx?.appSetting?.[AUDIO_CACHE_LIMIT_SETTING_KEY] ?? DEFAULT_AUDIO_CACHE_LIMIT_MB)
+  return Number.isFinite(value) && value > 0 ? value : 0
+}
+
+const scanAudioCacheEntries = async() => {
+  const dir = getCacheDir()
+  const entries = await readdir(dir, { withFileTypes: true }).catch(() => null)
+  if (!entries) return { totalBytes: 0, candidates: [] as Array<{ key: string, audioSize: number, metaSize: number, lastAccessedAt: number }> }
+  let totalBytes = 0
+  const audioFiles = new Map<string, { size: number, mtimeMs: number }>()
+  const metaFiles = new Map<string, { size: number, mtimeMs: number }>()
+  await Promise.all(entries.map(async(entry) => {
+    if (entry.isDirectory()) return
+    const filePath = path.join(dir, entry.name)
+    let info
+    try {
+      info = await stat(filePath)
+    } catch {
+      return
+    }
+    if (!info.isFile()) return
+    totalBytes += info.size
+    const match = /^([a-f0-9]{64})\.(audio|json)$/i.exec(entry.name)
+    if (!match) return
+    if (match[2] === 'audio') audioFiles.set(match[1], { size: info.size, mtimeMs: info.mtimeMs })
+    else metaFiles.set(match[1], { size: info.size, mtimeMs: info.mtimeMs })
+  }))
+  const candidates = await Promise.all([...audioFiles.entries()].map(async([key, file]) => {
+    const meta = await readAudioCacheMeta(key)
+    const metaFile = metaFiles.get(key)
+    const lastAccessedAt = Math.max(
+      Number(meta.lastAccessedAt) || 0,
+      Number(meta.createdAt) || 0,
+      file.mtimeMs,
+      metaFile?.mtimeMs ?? 0,
+      lastAccessMemory.get(key) ?? 0,
+    )
+    return {
+      key,
+      audioSize: file.size,
+      metaSize: metaFile?.size ?? 0,
+      lastAccessedAt,
+    }
+  }))
+  return { totalBytes, candidates }
+}
+
+const runAudioCacheTrim = async(limitOverride?: number): Promise<AudioCacheTrimResult> => {
+  const limitMb = getAudioCacheLimitMb(limitOverride)
+  if (limitMb <= 0) return { removedCount: 0, freedBytes: 0 }
+  const limitBytes = Math.floor(limitMb * 1024 * 1024)
+  const { totalBytes, candidates } = await scanAudioCacheEntries()
+  if (totalBytes <= limitBytes) return { removedCount: 0, freedBytes: 0 }
+
+  // 一次性多释放少量空间（最多 200MB），避免刚好达到上限后每次下载都频繁清理
+  const headroom = Math.min(limitBytes * 0.1, AUDIO_CACHE_MAX_TRIM_HEADROOM)
+  const targetBytes = Math.max(0, limitBytes - headroom)
+  candidates.sort((a, b) => a.lastAccessedAt - b.lastAccessedAt || a.key.localeCompare(b.key))
+
+  const now = Date.now()
+  let remainingBytes = totalBytes
+  let removedCount = 0
+  let freedBytes = 0
+  for (const candidate of candidates) {
+    if (remainingBytes <= targetBytes) break
+    const { key } = candidate
+    if (activeDownloadKeys.has(key) || pendingDownloadKeys.has(key) || activeDownloadControllers.has(key)) continue
+    // 保护最近播放/访问过的缓存，避免误删正在播放或刚听过的歌曲
+    if (now - candidate.lastAccessedAt < AUDIO_CACHE_RECENT_PROTECT_MS) continue
+    try {
+      await unlink(getAudioFilePath(key))
+    } catch (err: any) {
+      if (err?.code === 'ENOENT') {
+        await unlink(getAudioMetaPath(key)).catch(() => {})
+        lastAccessMemory.delete(key)
+        lastMetaTouchMemory.delete(key)
+        remainingBytes -= candidate.audioSize + candidate.metaSize
+      }
+      continue
+    }
+    await unlink(getAudioMetaPath(key)).catch(() => {})
+    lastAccessMemory.delete(key)
+    lastMetaTouchMemory.delete(key)
+    remainingBytes -= candidate.audioSize + candidate.metaSize
+    freedBytes += candidate.audioSize + candidate.metaSize
+    removedCount++
+  }
+  // 如果仍超出上限（剩余文件都在保护期内或正在使用），稍后重试，保证最终能压回上限以内
+  if (remainingBytes > limitBytes) scheduleAudioCacheTrim(5 * 60_000)
+  return { removedCount, freedBytes }
+}
+
+function scheduleAudioCacheTrim(delay = 1500) {
+  if (trimTimer) clearTimeout(trimTimer)
+  trimTimer = setTimeout(() => {
+    trimTimer = null
+    void enqueueAudioCacheTrim().catch(err => {
+      console.debug('audio cache auto trim failed:', err)
+    })
+  }, delay)
+  trimTimer.unref?.()
+}
+
+const enqueueAudioCacheTrim = async(limitOverride?: number): Promise<AudioCacheTrimResult> => {
+  const run = async(): Promise<AudioCacheTrimResult> => {
+    try {
+      await trimChain
+    } catch {}
+    return await runAudioCacheTrim(limitOverride)
+  }
+  const next = run()
+  trimChain = next.catch(() => ({ removedCount: 0, freedBytes: 0 }))
+  return await next
+}
+
+export const trimAudioCache = async(limitOverride?: number): Promise<AudioCacheTrimResult> => {
+  if (trimTimer) {
+    clearTimeout(trimTimer)
+    trimTimer = null
+  }
+  return enqueueAudioCacheTrim(limitOverride)
+}
+
+const registerAudioCacheConfigListener = () => {
+  if (isAudioCacheConfigListenerRegistered) return
+  isAudioCacheConfigListenerRegistered = true
+  global.lx.event_app.on('updated_config', (keys) => {
+    if (keys.includes(AUDIO_CACHE_LIMIT_SETTING_KEY)) scheduleAudioCacheTrim(300)
+  })
+  scheduleAudioCacheTrim(2000)
 }
 
 const downloadAudioFile = async({ id, quality, url, isNeteaseCookie = false }: {
@@ -150,7 +326,10 @@ const downloadAudioFile = async({ id, quality, url, isNeteaseCookie = false }: {
       contentType,
       size: info.size,
       createdAt: Date.now(),
+      lastAccessedAt: Date.now(),
     })).catch(() => {})
+    lastAccessMemory.set(key, Date.now())
+    scheduleAudioCacheTrim(2000)
   } catch (err) {
     await unlink(tmpPath).catch(() => {})
     console.debug('audio cache download failed:', id, quality, err)
@@ -197,6 +376,8 @@ export const invalidateAudioCache = async({ id, quality }: { id: string, quality
     const key = getCacheKey(id, q)
     await unlink(getAudioFilePath(key)).catch(() => {})
     await unlink(getAudioMetaPath(key)).catch(() => {})
+    lastAccessMemory.delete(key)
+    lastMetaTouchMemory.delete(key)
   }))
 }
 
@@ -235,6 +416,8 @@ export const clearAudioCache = async(): Promise<number> => {
     controller.abort()
   }
   activeDownloadControllers.clear()
+  lastAccessMemory.clear()
+  lastMetaTouchMemory.clear()
 
   const dir = getCacheDir()
   let entries
@@ -291,6 +474,8 @@ export const handleAudioCacheProtocolRequest = async(request: Request): Promise<
       return new Response('Not found', { status: 404 })
     }
     if (!info.isFile() || info.size <= 0) return new Response('Not found', { status: 404 })
+    lastAccessMemory.set(key, Date.now())
+    touchAudioCacheEntry(key)
 
     let contentType = 'audio/mpeg'
     try {
@@ -340,6 +525,7 @@ export const handleAudioCacheProtocolRequest = async(request: Request): Promise<
 }
 
 export const registerAudioCacheProtocol = (ses: Electron.Session) => {
+  registerAudioCacheConfigListener()
   if (handledSessions.has(ses)) return
   handledSessions.add(ses)
   ses.protocol.handle('lx-audio', handleAudioCacheProtocolRequest as any)

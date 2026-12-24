@@ -22,13 +22,15 @@ dd
           :trim="false"
           @change="handleWyCookieChange"
         )
-        button.cookieAction(
+        base-btn.btn(
+          min
           type="button"
           :aria-label="showWyCookie ? '隐藏 Cookie' : '显示 Cookie'"
           :aria-pressed="showWyCookie"
           @click="showWyCookie = !showWyCookie"
         ) {{ showWyCookie ? '隐藏' : '显示' }}
-        button.cookieAction(
+        base-btn.btn(
+          min
           type="button"
           aria-label="复制 Cookie"
           :disabled="!wyCookieValue"
@@ -694,30 +696,8 @@ export default {
     width: auto;
   }
 
-  .cookieAction {
+  button {
     flex: none;
-    padding: 6px 10px;
-    border: none;
-    border-radius: @form-radius;
-    background-color: var(--color-primary-background);
-    color: var(--color-button-font);
-    font-size: 12px;
-    line-height: 1.4;
-    cursor: pointer;
-    transition: background-color @transition-fast, opacity @transition-fast;
-
-    &:hover:not(:disabled) {
-      background-color: var(--color-primary-background-hover);
-    }
-
-    &:active:not(:disabled) {
-      background-color: var(--color-primary-background-active);
-    }
-
-    &:disabled {
-      opacity: .4;
-      cursor: default;
-    }
   }
 }
 

@@ -58,7 +58,15 @@ const appSetting = {
   'sync.webdav.autoSyncFrequency': 'realtime',
   'common.langId': 'zh-cn',
   'common.apiSource': 'kw',
-  'player.playQuality': 'master',
+  'common.navStatus': {
+    nav_songlist: true,
+    nav_top: true,
+    nav_love: false,
+    nav_my_playlist: true,
+    nav_download: true,
+  },
+  'player.playQuality': 'flac24bit',
+  'player.playQualityBySource': { wy: '192k', tx: 'hires', kw: 'flac24bit' },
   'common.wy_cookie': 'MUSIC_U=initial',
 }
 
@@ -259,6 +267,18 @@ const main = async() => {
   await webdavSync.manualUploadSelected()
   assert.ok(files.has('/LX_Music/playlists.json'), 'playlists.json uploaded')
   assert.ok(files.has('/LX_Music/settings.json'), 'settings.json uploaded')
+  const uploadedSettings = JSON.parse(files.get('/LX_Music/settings.json').buffer.toString())
+  assert.deepEqual(
+    uploadedSettings.data['common.navStatus'],
+    { nav_top: true, nav_love: false, nav_my_playlist: true },
+    'cloud navStatus should only contain shared mobile/desktop keys'
+  )
+  assert.equal(uploadedSettings.data['player.playQuality'], 'hires', 'desktop flac24bit should map to mobile hires')
+  assert.deepEqual(
+    uploadedSettings.data['player.playQualityBySource'],
+    { wy: '320k', tx: 'hires', kw: 'hires' },
+    'quality-by-source aliases should be normalized for mobile'
+  )
   assert.ok(files.has('/LX_Music/user_apis.json'), 'user_apis.json uploaded')
   assert.ok(files.has('/LX_Music/cookies.json'), 'cookies.json uploaded')
   const initialState = readSyncStateFile()

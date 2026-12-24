@@ -18,10 +18,14 @@ dd
     svg-icon(class="help-icon" name="help-circle-outline" :aria-label="$t('setting__other_resource_cache_tip')")
   div
     .p
-      | {{ $t('setting__other_resource_cache_label') }}
-      span.auto-hidden {{ cacheSize }}
+      | {{ $t('setting__other_web_cache_label') }}
+      span.auto-hidden {{ webCacheSize }}
     .p
-      base-btn.btn(min :disabled="isDisabledResourceCacheClear" @click="clearResourceCache") {{ $t('setting__other_resource_cache_clear_btn') }}
+      | {{ $t('setting__other_audio_cache_label') }}
+      span.auto-hidden {{ audioCacheSize }}
+    .p
+      base-btn.btn(min :disabled="isDisabledWebCacheClear" @click="handleClearWebCache") {{ $t('setting__other_web_cache_clear_btn') }}
+      base-btn.btn(min :disabled="isDisabledAudioCacheClear" @click="handleClearAudioCache") {{ $t('setting__other_audio_cache_clear_btn') }}
 
 dd
   h3#other_other_source {{ $t('setting__other_other_cache') }}
@@ -36,9 +40,18 @@ dd
       | {{ $t('setting__other_lyric_raw_label') }}
       span.auto-hidden {{ lyricRawCount }}
     .p
+      | {{ $t('setting__other_music_quality_label') }}
+      span.auto-hidden {{ musicQualityCount }}
+    .p
+      | {{ $t('setting__other_memory_cache_label') }}
+      span.auto-hidden {{ memoryCacheCount }}
+    .p
       base-btn.btn(min :disabled="isDisabledOtherSourceCacheClear" @click="handleClearOtherSourceCache") {{ $t('setting__other_other_source_clear_btn') }}
       base-btn.btn(min :disabled="isDisabledMusicUrlCacheClear" @click="handleClearMusicUrlCache") {{ $t('setting__other_music_url_clear_btn') }}
       base-btn.btn(min :disabled="isDisabledLyricRawCacheClear" @click="handleClearLyricRawCache") {{ $t('setting__other_lyric_raw_clear_btn') }}
+    .p
+      base-btn.btn(min :disabled="isDisabledMusicQualityCacheClear" @click="handleClearMusicQualityCache") {{ $t('setting__other_music_quality_clear_btn') }}
+      base-btn.btn(min :disabled="isDisabledMemoryCacheClear" @click="handleClearMemoryCache") {{ $t('setting__other_memory_cache_clear_btn') }}
 
 dd
   h3#other_lyric_edited {{ $t('setting__other_dislike_list') }}
@@ -70,12 +83,15 @@ dd
 <script>
 import { ref, computed } from '@common/utils/vueTools'
 import {
-  clearCache, getCacheSize,
+  getWebCacheSize, clearWebCache,
+  getAudioCacheSize, clearAudioCache,
   getOtherSourceCount, clearOtherSource,
   getMusicUrlCount, clearMusicUrl,
   getLyricRawCount, clearLyricRaw,
   getLyricEditedCount, clearLyricEdited,
+  getMusicQualityCacheCount, clearMusicQualityCache,
 } from '@renderer/utils/ipc'
+import { clearMemoryCaches, clearMemoryCache, getMemoryCacheCount } from '@renderer/utils/memoryCacheRegistry'
 import { sizeFormate } from '@common/utils/common'
 import { dialog } from '@renderer/plugins/Dialog'
 import { useI18n } from '@renderer/plugins/i18n'
@@ -102,27 +118,58 @@ export default {
       ]
     })
 
-    const cacheSize = ref('0 B')
-    const isDisabledResourceCacheClear = ref(false)
-    // const isDisabledListCacheClear = ref(false)
-    const refreshCacheSize = () => {
-      void getCacheSize().then(size => {
-        cacheSize.value = sizeFormate(size)
-      })
+    const webCacheSize = ref('0 B')
+    const isDisabledWebCacheClear = ref(false)
+    const refreshWebCacheSize = () => {
+      void getWebCacheSize().then(size => {
+        webCacheSize.value = sizeFormate(size)
+      }).catch(() => {})
     }
-    const clearResourceCache = async() => {
+    const handleClearWebCache = async() => {
       if (!await dialog.confirm({
-        message: t('setting__other_resource_cache_tip_confirm'),
+        message: t('setting__other_web_cache_clear_confirm'),
         cancelButtonText: t('cancel_button_text'),
         confirmButtonText: t('setting__other_resource_cache_confirm'),
       })) return
-      isDisabledResourceCacheClear.value = true
-      void clearCache().then(() => {
-        refreshCacheSize()
-        isDisabledResourceCacheClear.value = false
-      })
+      isDisabledWebCacheClear.value = true
+      try {
+        await clearWebCache()
+      } finally {
+        isDisabledWebCacheClear.value = false
+        refreshWebCacheSize()
+      }
     }
-    refreshCacheSize()
+    refreshWebCacheSize()
+
+    const audioCacheSize = ref('0 B')
+    const isDisabledAudioCacheClear = ref(false)
+    const refreshAudioCacheSize = () => {
+      void getAudioCacheSize().then(size => {
+        audioCacheSize.value = sizeFormate(size)
+      }).catch(() => {})
+    }
+    const handleClearAudioCache = async() => {
+      if (!await dialog.confirm({
+        message: t('setting__other_audio_cache_clear_confirm'),
+        cancelButtonText: t('cancel_button_text'),
+        confirmButtonText: t('setting__other_resource_cache_confirm'),
+      })) return
+      isDisabledAudioCacheClear.value = true
+      try {
+        const failed = await clearAudioCache()
+        refreshAudioCacheSize()
+        if (failed > 0) {
+          void dialog({
+            message: t('setting__other_audio_cache_clear_partial', { count: failed }),
+            confirmButtonText: t('alert_button_text'),
+          })
+        }
+      } finally {
+        isDisabledAudioCacheClear.value = false
+        refreshAudioCacheSize()
+      }
+    }
+    refreshAudioCacheSize()
 
 
     const otherSourceCount = ref(0)
@@ -130,33 +177,76 @@ export default {
     const refreshOtherSourceCount = () => {
       void getOtherSourceCount().then(count => {
         otherSourceCount.value = count
-      })
+      }).catch(() => {})
     }
     const handleClearOtherSourceCache = async() => {
       isDisabledOtherSourceCacheClear.value = true
-      void clearOtherSource().then(() => {
-        refreshOtherSourceCount()
+      try {
+        await clearOtherSource()
+      } finally {
         isDisabledOtherSourceCacheClear.value = false
-      })
+        refreshOtherSourceCount()
+      }
     }
     refreshOtherSourceCount()
 
 
     const musicUrlCount = ref(0)
     const isDisabledMusicUrlCacheClear = ref(false)
+    const memoryCacheCount = ref(0)
     const refreshMusicUrlCount = () => {
       void getMusicUrlCount().then(count => {
         musicUrlCount.value = count
-      })
+      }).catch(() => {})
+    }
+    const refreshMemoryCacheCount = () => {
+      memoryCacheCount.value = getMemoryCacheCount()
     }
     const handleClearMusicUrlCache = async() => {
       isDisabledMusicUrlCacheClear.value = true
-      void clearMusicUrl().then(() => {
-        refreshMusicUrlCount()
+      try {
+        await clearMusicUrl()
+        // 同步清理网易云 Cookie URL 短时缓存、搜索/详情等内存缓存
+        clearMemoryCaches()
+      } finally {
         isDisabledMusicUrlCacheClear.value = false
-      })
+        refreshMusicUrlCount()
+        refreshMemoryCacheCount()
+      }
     }
     refreshMusicUrlCount()
+
+    const musicQualityCount = ref(0)
+    const isDisabledMusicQualityCacheClear = ref(false)
+    const refreshMusicQualityCount = () => {
+      void getMusicQualityCacheCount().then(count => {
+        musicQualityCount.value = count
+      }).catch(() => {})
+    }
+    const handleClearMusicQualityCache = async() => {
+      isDisabledMusicQualityCacheClear.value = true
+      try {
+        await clearMusicQualityCache()
+        clearMemoryCache('music-quality-detail')
+      } finally {
+        isDisabledMusicQualityCacheClear.value = false
+        refreshMusicQualityCount()
+        refreshMemoryCacheCount()
+      }
+    }
+    refreshMusicQualityCount()
+
+    const isDisabledMemoryCacheClear = ref(false)
+    const handleClearMemoryCache = async() => {
+      isDisabledMemoryCacheClear.value = true
+      try {
+        clearMemoryCaches()
+      } finally {
+        isDisabledMemoryCacheClear.value = false
+        refreshMemoryCacheCount()
+      }
+    }
+    refreshMemoryCacheCount()
 
     const isShowDislikeList = ref(false)
 
@@ -165,14 +255,16 @@ export default {
     const refreshLyricRawCount = () => {
       void getLyricRawCount().then(count => {
         lyricRawCount.value = count
-      })
+      }).catch(() => {})
     }
     const handleClearLyricRawCache = async() => {
       isDisabledLyricRawCacheClear.value = true
-      void clearLyricRaw().then(() => {
-        refreshLyricRawCount()
+      try {
+        await clearLyricRaw()
+      } finally {
         isDisabledLyricRawCacheClear.value = false
-      })
+        refreshLyricRawCount()
+      }
     }
     refreshLyricRawCount()
 
@@ -182,7 +274,7 @@ export default {
     const refreshLyricEditedCount = () => {
       void getLyricEditedCount().then(count => {
         lyricEditedCount.value = count
-      })
+      }).catch(() => {})
     }
     const handleClearLyricEditedCache = async() => {
       if (!await dialog.confirm({
@@ -191,10 +283,12 @@ export default {
         confirmButtonText: t('setting__other_resource_cache_confirm'),
       })) return
       isDisabledLyricEditedCacheClear.value = true
-      void clearLyricEdited().then(() => {
-        refreshLyricEditedCount()
+      try {
+        await clearLyricEdited()
+      } finally {
         isDisabledLyricEditedCacheClear.value = false
-      })
+        refreshLyricEditedCount()
+      }
     }
     refreshLyricEditedCount()
 
@@ -216,9 +310,14 @@ export default {
       appSetting,
       updateSetting,
       trayThemeList,
-      cacheSize,
-      isDisabledResourceCacheClear,
-      clearResourceCache,
+
+      webCacheSize,
+      isDisabledWebCacheClear,
+      handleClearWebCache,
+
+      audioCacheSize,
+      isDisabledAudioCacheClear,
+      handleClearAudioCache,
 
       otherSourceCount,
       isDisabledOtherSourceCacheClear,
@@ -227,6 +326,14 @@ export default {
       musicUrlCount,
       isDisabledMusicUrlCacheClear,
       handleClearMusicUrlCache,
+
+      musicQualityCount,
+      isDisabledMusicQualityCacheClear,
+      handleClearMusicQualityCache,
+
+      memoryCacheCount,
+      isDisabledMemoryCacheClear,
+      handleClearMemoryCache,
 
       dislikeRuleCount,
       isShowDislikeList,

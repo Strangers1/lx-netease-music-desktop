@@ -1,5 +1,5 @@
 export const getMusicCoverThumbnail = (url: string | null | undefined, source?: string, size = 160): string => {
-  if (!url || /^data:|^blob:/.test(url)) return url || ''
+  if (!url || /^data:|^blob:/.test(url)) return url ?? ''
   try {
     switch (source) {
       case 'wy': {

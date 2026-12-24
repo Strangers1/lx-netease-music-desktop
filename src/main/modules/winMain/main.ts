@@ -308,10 +308,20 @@ export const setThumbnailClip = (region: Electron.Rectangle) => {
 }
 
 
+export const clearWebCache = async() => {
+  if (!browserWindow) throw new Error('main window is undefined')
+  await browserWindow.webContents.session.clearCache()
+}
+
+export const getWebCacheSize = async() => {
+  if (!browserWindow) throw new Error('main window is undefined')
+  return browserWindow.webContents.session.getCacheSize()
+}
+
 export const clearCache = async() => {
   if (!browserWindow) throw new Error('main window is undefined')
   await Promise.all([
-    browserWindow.webContents.session.clearCache(),
+    clearWebCache(),
     clearAudioCache(),
   ])
 }
@@ -319,7 +329,7 @@ export const clearCache = async() => {
 export const getCacheSize = async() => {
   if (!browserWindow) throw new Error('main window is undefined')
   const [sessionSize, audioSize] = await Promise.all([
-    browserWindow.webContents.session.getCacheSize(),
+    getWebCacheSize(),
     getAudioCacheSize(),
   ])
   return sessionSize + audioSize

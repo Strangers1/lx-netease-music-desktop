@@ -304,20 +304,89 @@ const normalizeRemoteListsData = (remoteData: Partial<ListsSyncFile>): ListsSync
   syncMeta: remoteData.syncMeta && typeof remoteData.syncMeta === 'object' ? remoteData.syncMeta : undefined,
 })
 
+const isPlainObject = (value: unknown): value is Record<string, unknown> => {
+  return !!value && typeof value === 'object' && !Array.isArray(value)
+}
+
+const SHARED_NAV_STATUS_KEYS = ['nav_top', 'nav_love', 'nav_my_playlist'] as const
+const SYNCABLE_QUALITY_VALUES = ['master', 'atmos_plus', 'atmos', 'hires', 'flac', '320k', '128k'] as const
+const SYNCABLE_PLAY_METHOD_VALUES = ['listLoop', 'random', 'list', 'singleLoop', 'none', 'heartbeat'] as const
+const SYNCABLE_DOWNLOAD_FILE_NAME_VALUES = ['歌名 - 歌手', '歌手 - 歌名', '歌名'] as const
+const BOOLEAN_COMMON_SETTING_KEYS = new Set<string>([
+  'player.isShowLyricTranslation',
+  'player.isShowLyricRoma',
+  'player.isS2t',
+  'player.isAutoCleanPlayedList',
+  'list.isShowSource',
+  'list.isSaveScrollLocation',
+  'download.enable',
+  'download.writeAlias',
+  'search.isShowHotSearch',
+  'search.isShowHistorySearch',
+])
+
+// 桌面端与移动端音质命名不同（flac24bit/wav/ape → hires、192k → 320k），写入云端前统一成移动端可识别的档位
+const normalizeQualityForSync = (value: unknown): string | undefined => {
+  if (typeof value !== 'string') return undefined
+  if (value == 'flac24bit' || value == 'wav' || value == 'ape') return 'hires'
+  if (value == '192k') return '320k'
+  return (SYNCABLE_QUALITY_VALUES as readonly string[]).includes(value) ? value : undefined
+}
+
+const sanitizeCommonSettingValue = (key: string, value: unknown): unknown => {
+  if (BOOLEAN_COMMON_SETTING_KEYS.has(key)) return typeof value === 'boolean' ? value : undefined
+  switch (key) {
+    case 'common.langId': {
+      // 云端统一使用移动端的语言标识格式（zh_cn），桌面端本地使用 zh-cn
+      const cloudLocale = toCloudLocale(value)
+      return cloudLocale || undefined
+    }
+    case 'common.apiSource':
+      return typeof value === 'string' && value.trim() ? value : undefined
+    case 'common.navStatus': {
+      if (!isPlainObject(value)) return undefined
+      const navStatus: Record<string, boolean> = {}
+      for (const navKey of SHARED_NAV_STATUS_KEYS) {
+        if (typeof value[navKey] === 'boolean') navStatus[navKey] = value[navKey]
+      }
+      return Object.keys(navStatus).length ? navStatus : undefined
+    }
+    case 'player.togglePlayMethod':
+      return typeof value === 'string' && (SYNCABLE_PLAY_METHOD_VALUES as readonly string[]).includes(value)
+        ? value
+        : undefined
+    case 'player.playQuality':
+      return normalizeQualityForSync(value)
+    case 'player.playQualityMode':
+      return value == 'global' || value == 'platform' ? value : undefined
+    case 'player.playQualityBySource': {
+      if (!isPlainObject(value)) return undefined
+      const result: Record<string, string> = {}
+      for (const source of ['wy', 'tx', 'kg', 'kw', 'mg']) {
+        const quality = normalizeQualityForSync(value[source])
+        if (quality) result[source] = quality
+      }
+      return Object.keys(result).length ? result : undefined
+    }
+    case 'list.addMusicLocationType':
+      return value == 'top' || value == 'bottom' ? value : undefined
+    case 'download.fileName':
+      return typeof value === 'string' && (SYNCABLE_DOWNLOAD_FILE_NAME_VALUES as readonly string[]).includes(value)
+        ? value
+        : undefined
+    default:
+      return value
+  }
+}
+
 const pickCommonSettings = (settings: Partial<LX.AppSetting> | null | undefined): Record<string, unknown> => {
   const result: Record<string, unknown> = {}
   if (!settings) return result
   const source = settings as Record<string, unknown>
   for (const key of COMMON_SYNC_SETTING_KEYS) {
     if (!Object.prototype.hasOwnProperty.call(source, key) || source[key] === undefined) continue
-    let value = source[key]
-    if (key == 'common.langId') {
-      // 云端统一使用移动端的语言标识格式（zh_cn），桌面端本地使用 zh-cn
-      const cloudLocale = toCloudLocale(value)
-      if (!cloudLocale) continue
-      value = cloudLocale
-    }
-    result[key] = value
+    const value = sanitizeCommonSettingValue(key, source[key])
+    if (value !== undefined) result[key] = value
   }
   return result
 }
@@ -554,14 +623,21 @@ const uploadLists = async(
 const applyCommonSettingsToLocal = (settings: Record<string, unknown>) => {
   const updates: Record<string, unknown> = {}
   const current = global.lx.appSetting as unknown as Record<string, unknown>
+  const localCommon = pickCommonSettings(global.lx.appSetting)
   for (const key of COMMON_SYNC_SETTING_KEYS) {
     if (!Object.prototype.hasOwnProperty.call(settings, key)) continue
+    // 云端值与本地规范化后的值一致时无需改动本地原始设置（例如本地沿用历史音质别名）
+    if (isSameValue(localCommon[key], settings[key])) continue
     let value = settings[key]
     if (key == 'common.langId') {
       // 兼容云端/旧配置下划线格式，并避免无效语言标识写入本地触发空白页
       const locale = normalizeDesktopLocale(value)
       if (!locale) continue
       value = locale
+    } else if (key == 'common.navStatus' && isPlainObject(value)) {
+      // 仅合并两端共有的导航项，保留桌面端独有的导航键不被覆盖丢失
+      const currentNavStatus = isPlainObject(current[key]) ? current[key] : {}
+      value = { ...currentNavStatus, ...value }
     }
     if (!isSameValue(current[key], value)) updates[key] = value
   }

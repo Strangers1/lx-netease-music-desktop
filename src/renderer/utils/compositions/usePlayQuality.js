@@ -1,7 +1,7 @@
 import { computed, ref, watch } from '@common/utils/vueTools'
 import { useI18n } from '@renderer/plugins/i18n'
 import { qualityList } from '@renderer/store'
-import { appSetting, updateSetting } from '@renderer/store/setting'
+import { appSetting } from '@renderer/store/setting'
 import { isPlay, playInfo, playMusicInfo, playedMusicQuality } from '@renderer/store/player/state'
 import { setAllStatus } from '@renderer/store/player/action'
 import { updateListMusics } from '@renderer/store/list/action'
@@ -130,7 +130,8 @@ export default () => {
   }
 
   const t = useI18n()
-  const switchQuality = async(quality, { persistSetting = true } = {}) => {
+  // 仅切换当前歌曲的播放音质，不写回全局或按平台音质设置；下一首仍按设置的偏好音质播放
+  const switchQuality = async(quality) => {
     const musicInfo = playMusicInfo.musicInfo
     if (!isSwitchable(musicInfo) || isSwitching.value) return
     if (isSameQuality(quality, currentQuality.value)) return
@@ -155,16 +156,6 @@ export default () => {
       setResource(url)
       if (seekTime > 0) setCurrentTime(seekTime)
       if (wasPlaying) setPlay()
-
-      if (persistSetting) {
-        if (appSetting['player.playQualityMode'] === 'platform') {
-          const bySource = { ...(appSetting['player.playQualityBySource'] ?? {}) }
-          bySource[musicInfo.source] = quality
-          updateSetting({ 'player.playQualityBySource': bySource })
-        } else {
-          updateSetting({ 'player.playQuality': quality })
-        }
-      }
     } catch (err) {
       // 切换失败时保持原来的播放资源与音质显示
       if (wasPlaying) setPlay()
@@ -192,7 +183,7 @@ export default () => {
         if (!played || played.id != musicInfo.id) return
         const desiredQuality = getPlayQuality(getPlayQualityBySource(musicInfo), musicInfo)
         if (isSameQuality(desiredQuality, played.quality)) return
-        switchQuality(desiredQuality, { persistSetting: false }).catch(err => {
+        switchQuality(desiredQuality).catch(err => {
           console.error('sync play quality with setting failed', err)
         })
       },

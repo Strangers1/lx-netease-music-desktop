@@ -73,8 +73,8 @@ export const onDeeplink = (listener: LX.IpcRendererEventListenerParams<string>):
   }
 }
 
-export const checkUpdate = () => {
-  rendererSend(WIN_MAIN_RENDERER_EVENT_NAME.update_check)
+export const checkUpdate = (isManual = false) => {
+  rendererSend<boolean>(WIN_MAIN_RENDERER_EVENT_NAME.update_check, isManual)
 }
 
 export const downloadUpdate = () => {
@@ -92,7 +92,7 @@ export const onUpdateAvailable = (listener: LX.IpcRendererEventListenerParams<Up
   }
 }
 
-export const onUpdateError = (listener: LX.IpcRendererEventListenerParams<string>): RemoveListener => {
+export const onUpdateError = (listener: LX.IpcRendererEventListenerParams<{ message?: string, isManual?: boolean }>): RemoveListener => {
   rendererOn(WIN_MAIN_RENDERER_EVENT_NAME.update_error, listener)
   return () => {
     rendererOff(WIN_MAIN_RENDERER_EVENT_NAME.update_error, listener)
@@ -540,6 +540,22 @@ export const clearCache = async() => {
   await rendererInvoke(WIN_MAIN_RENDERER_EVENT_NAME.clear_cache)
 }
 
+export const getWebCacheSize = async() => {
+  return rendererInvoke<number>(WIN_MAIN_RENDERER_EVENT_NAME.get_web_cache_size)
+}
+
+export const clearWebCache = async() => {
+  await rendererInvoke(WIN_MAIN_RENDERER_EVENT_NAME.clear_web_cache)
+}
+
+export const getAudioCacheSize = async() => {
+  return rendererInvoke<number>(WIN_MAIN_RENDERER_EVENT_NAME.get_audio_cache_size)
+}
+
+export const clearAudioCache = async(): Promise<number> => {
+  return rendererInvoke<number>(WIN_MAIN_RENDERER_EVENT_NAME.clear_audio_cache)
+}
+
 /**
  * 设置窗口大小
  * @param {*} width
@@ -660,6 +676,12 @@ export const getMusicQualityCache = async(ids: string[]): Promise<Record<string,
 }
 export const saveMusicQualityCache = async(id: string, types: LX.Music.MusicQualityType[]) => {
   await rendererInvoke(WIN_MAIN_RENDERER_EVENT_NAME.save_music_quality_cache, { id, types })
+}
+export const clearMusicQualityCache = async() => {
+  await rendererInvoke(WIN_MAIN_RENDERER_EVENT_NAME.clear_music_quality_cache)
+}
+export const getMusicQualityCacheCount = async() => {
+  return rendererInvoke<number>(WIN_MAIN_RENDERER_EVENT_NAME.get_music_quality_cache_count)
 }
 export const getAudioCacheUrl = async(id: string, quality: LX.Quality): Promise<string> => {
   return rendererInvoke<{ id: string, quality: LX.Quality }, string>(WIN_MAIN_RENDERER_EVENT_NAME.get_audio_cache_url, { id, quality })

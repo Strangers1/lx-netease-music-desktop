@@ -1,66 +1,60 @@
+import { compareVer } from '@common/utils'
 import { httpGet } from './request'
 
-// TODO add Notice
-
-const releaseOwner = 'souvenp'
+const releaseOwner = 'Strangers1'
 const releaseRepo = 'lx-netease-music-desktop'
+const releasesApiUrl = `https://api.github.com/repos/${releaseOwner}/${releaseRepo}/releases?per_page=30`
+const REQUEST_TIMEOUT = 8000
 
-const address = [
-  [`https://raw.githubusercontent.com/${releaseOwner}/${releaseRepo}/main/publish/version.json`, 'direct'],
-  [`https://cdn.jsdelivr.net/gh/${releaseOwner}/${releaseRepo}@main/publish/version.json`, 'direct'],
-  [`https://fastly.jsdelivr.net/gh/${releaseOwner}/${releaseRepo}@main/publish/version.json`, 'direct'],
-  [`https://gcore.jsdelivr.net/gh/${releaseOwner}/${releaseRepo}@main/publish/version.json`, 'direct'],
-]
+const normalizeReleaseVersion = (tag) => {
+  if (!tag) return ''
+  const versionTag = String(tag).trim().replace(/^v/i, '')
+  const lxMatch = /^LX-N-plus[-.](\d{8})[-.](\d+)$/i.exec(versionTag)
+  if (lxMatch) return `4.0.0-LX-N-plus.${lxMatch[1]}.${lxMatch[2]}`
+  return versionTag
+}
 
-const request = async(url, retryNum = 0) => {
+const request = async(url) => {
   return new Promise((resolve, reject) => {
     httpGet(url, {
-      timeout: 10000,
+      timeout: REQUEST_TIMEOUT,
+      headers: {
+        Accept: 'application/vnd.github+json',
+        'User-Agent': 'lx-music-desktop-netease',
+      },
     }, (err, resp, body) => {
-      if (err || resp.statusCode != 200) {
-        ++retryNum >= 3
-          ? reject(err || new Error(resp.statusMessage || resp.statusCode))
-          : request(url, retryNum).then(resolve).catch(reject)
-      } else resolve(body)
+      if (err) {
+        reject(err)
+        return
+      }
+      if (!resp || resp.statusCode != 200) {
+        reject(new Error(resp?.statusMessage || `GitHub API ${resp?.statusCode ?? 'error'}`))
+        return
+      }
+      if (!Array.isArray(body)) {
+        reject(new Error('GitHub releases response is invalid'))
+        return
+      }
+      resolve(body)
     })
   })
 }
 
-const getDirectInfo = async(url) => {
-  return request(url).then(info => {
-    if (info.version == null) throw new Error('failed')
-    return info
-  })
-}
-
-const getNpmPkgInfo = async(url) => {
-  return request(url).then(json => {
-    if (!json.versionInfo) throw new Error('failed')
-    const info = JSON.parse(json.versionInfo)
-    if (info.version == null) throw new Error('failed')
-    return info
-  })
-}
-
-export const getVersionInfo = async(index = 0) => {
-  const [url, source] = address[index]
-  let promise
-  switch (source) {
-    case 'direct':
-      promise = getDirectInfo(url)
-      break
-    case 'npm':
-      promise = getNpmPkgInfo(url)
-      break
+export const getVersionInfo = async() => {
+  const releases = await request(releasesApiUrl)
+  const list = releases
+    .filter(release => release && !release.draft && !release.prerelease && release.tag_name)
+    .map(release => ({
+      version: normalizeReleaseVersion(release.tag_name),
+      desc: String(release.body || release.name || '').trim(),
+    }))
+    .filter(item => item.version)
+  if (!list.length) throw new Error('No published releases')
+  list.sort((a, b) => compareVer(b.version, a.version))
+  const [latest, ...history] = list
+  return {
+    version: latest.version,
+    desc: latest.desc,
+    history,
   }
-
-  return promise.catch(async(err) => {
-    index++
-    if (index >= address.length) throw err
-    return getVersionInfo(index)
-  })
 }
-
-// getVersionInfo().then(info => {
-//   console.log(info)
-// })

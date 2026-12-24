@@ -2,6 +2,7 @@
 import { deduplicationList, toNewMusicInfo } from '@renderer/utils'
 import musicSdk from '@renderer/utils/musicSdk'
 import { markRaw, markRawList } from '@common/utils/vueTools'
+import { registerMemoryCache } from '@renderer/utils/memoryCacheRegistry'
 import {
   tags,
   listInfo,
@@ -20,6 +21,13 @@ import type {
 const CACHE_TTL = 8 * 60_000
 const CACHE_MAX_ENTRIES = 150
 const cache = new Map<string, { data: any, time: number }>()
+
+registerMemoryCache('songlist-detail', {
+  clear: () => {
+    cache.clear()
+  },
+  getSize: () => cache.size,
+})
 
 const getCache = (key: string) => {
   const entry = cache.get(key)

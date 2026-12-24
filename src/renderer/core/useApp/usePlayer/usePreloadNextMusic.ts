@@ -51,6 +51,7 @@ const stopAudio = () => {
   audio.load()
 }
 
+// eslint-disable-next-line @typescript-eslint/promise-function-async
 const checkMusicUrl = (url: string, signal: AbortSignal): Promise<boolean> => {
   initAudio()
   if (signal.aborted) return Promise.resolve(false)
@@ -92,6 +93,7 @@ const checkMusicUrl = (url: string, signal: AbortSignal): Promise<boolean> => {
   })
 }
 
+// eslint-disable-next-line @typescript-eslint/promise-function-async
 const waitAbortable = (ms: number, signal: AbortSignal): Promise<void> => {
   if (signal.aborted) return Promise.resolve()
   return new Promise((resolve) => {
@@ -208,11 +210,13 @@ const preloadNextMusicUrl = async(curTime: number) => {
     // 最终仍未成功，释放预热占位，冷却后允许自动重试
     preloadMusicInfo.info = null
     preloadMusicInfo.preProgress = curTime
+    // eslint-disable-next-line require-atomic-updates
     nextRetryAt = Date.now() + FAILURE_COOLDOWN
   } catch (err) {
     if (isCurrent()) {
       console.debug('preload next music failed:', err)
       preloadMusicInfo.info = null
+      // eslint-disable-next-line require-atomic-updates
       nextRetryAt = Date.now() + FAILURE_COOLDOWN
     }
   } finally {

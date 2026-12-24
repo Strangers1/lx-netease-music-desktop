@@ -3,6 +3,7 @@ import music from '@renderer/utils/musicSdk'
 import { deduplicationList, toNewMusicInfo } from '@renderer/utils'
 import { sortInsert, similar } from '@common/utils/common'
 import { createTtlCache, createCancelError, isCancelError, raceWithAbort } from '@renderer/utils/requestCache'
+import { registerMemoryCache } from '@renderer/utils/memoryCacheRegistry'
 
 import { sources, maxPages, listInfos } from './state'
 
@@ -21,6 +22,14 @@ const cancelActiveSearch = () => {
   activeSearchController?.abort()
   activeSearchController = null
 }
+
+registerMemoryCache('search-music', {
+  clear: () => {
+    cancelActiveSearch()
+    searchCache.clear()
+  },
+  getSize: () => searchCache.size,
+})
 
 const getSearchCacheKey = (source: LX.OnlineSource, text: string, page: number, limit: number) => {
   return `${source}__${page}__${limit}__${text}`
@@ -208,7 +217,7 @@ export const search = async(text: string, page: number, sourceId: LX.OnlineSourc
   if (sourceId == 'all') {
     if (listInfo?.key == key && listInfo?.list.length) return listInfo.list
   } else {
-    if (listInfo?.key == key && listInfo?.list.length) return listInfo!.list
+    if (listInfo?.key == key && listInfo?.list.length) return listInfo.list
   }
 
   cancelActiveSearch()

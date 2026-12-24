@@ -338,7 +338,7 @@ export const getOnlineOtherSourceMusicUrl = async({ musicInfos, quality, onToggl
     return { ...result, musicInfo, url: result.url, quality: result.type ?? itemQuality, isFromCache: false }
     // eslint-disable-next-line @typescript-eslint/promise-function-async
   }).catch((err: any) => {
-    if (signal?.aborted || err.message == requestMsg.cancelRequest) throw createCancelError()
+    if (signal?.aborted === true || err.message == requestMsg.cancelRequest) throw createCancelError()
     if (err.message == requestMsg.tooManyRequests) throw err
     console.log(err)
     return getOnlineOtherSourceMusicUrl({ musicInfos, quality, onToggleSource, isRefresh, retryedSource, signal })
@@ -405,7 +405,7 @@ export const handleGetOnlineMusicUrl = async({ musicInfo, quality, onToggleSourc
     throwIfAborted(signal)
     return { ...result, musicInfo, url: result.url, quality: result.type ?? targetQuality, isFromCache: false }
   }).catch(async(err: any) => {
-    if (signal?.aborted || err.message == requestMsg.cancelRequest) throw createCancelError()
+    if (signal?.aborted === true || err.message == requestMsg.cancelRequest) throw createCancelError()
     console.log(err)
     if (!allowToggleSource || err.message == requestMsg.tooManyRequests) throw err
     onToggleSource()

@@ -35,10 +35,17 @@ import { searchText } from '@renderer/store/search/state'
 import { useRoute, useRouter } from '@common/utils/vueRouter'
 import musicSdk from '@renderer/utils/musicSdk'
 import MusicCover from '@renderer/components/material/MusicCover/index.vue'
-import { createTtlCache, createCancelError, isCancelError, raceWithAbort } from '@renderer/utils/requestCache'
+import { createTtlCache, isCancelError, raceWithAbort } from '@renderer/utils/requestCache'
+import { registerMemoryCache } from '@renderer/utils/memoryCacheRegistry'
 
 type ResultType = 'singer' | 'album'
 const resultCache = createTtlCache<any>(8 * 60_000, 60)
+registerMemoryCache('netease-search-result', {
+  clear: () => {
+    resultCache.clear()
+  },
+  getSize: () => resultCache.size,
+})
 
 const props = defineProps<{
   type: ResultType

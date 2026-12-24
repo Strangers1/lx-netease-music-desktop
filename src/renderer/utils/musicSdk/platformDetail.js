@@ -4,8 +4,13 @@ import kg from './kg/index'
 import kw from './kw/index'
 import mg from './mg/index'
 import { createTtlCache } from '../requestCache'
+import { registerMemoryCache } from '../memoryCacheRegistry'
 
 const detailCache = createTtlCache(8 * 60_000, 80)
+registerMemoryCache('platform-detail', {
+  clear: () => detailCache.clear(),
+  getSize: () => detailCache.size,
+})
 const withDetailCache = async(key, loader) => {
   const cached = detailCache.get(key)
   if (cached !== undefined) return cached

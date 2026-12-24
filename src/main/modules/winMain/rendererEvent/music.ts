@@ -63,11 +63,17 @@ export default () => {
   mainHandle<{ id: string, types: LX.Music.MusicQualityType[] }>(WIN_MAIN_RENDERER_EVENT_NAME.save_music_quality_cache, async({ params: { id, types } }) => {
     await global.lx.worker.dbService.saveMusicQualityCache(id, types)
   })
+  mainHandle(WIN_MAIN_RENDERER_EVENT_NAME.clear_music_quality_cache, async() => {
+    await global.lx.worker.dbService.clearMusicQualityCache()
+  })
+  mainHandle<number>(WIN_MAIN_RENDERER_EVENT_NAME.get_music_quality_cache_count, async() => {
+    return global.lx.worker.dbService.musicQualityCacheCount()
+  })
   mainHandle<{ id: string, quality?: LX.Quality }, string>(WIN_MAIN_RENDERER_EVENT_NAME.get_audio_cache_url, async({ params }) => {
     return getCachedAudioUrl(params)
   })
   mainHandle<{ id: string, quality: LX.Quality, url: string, isNeteaseCookie?: boolean }>(WIN_MAIN_RENDERER_EVENT_NAME.cache_audio_file, async({ params }) => {
-    void queueAudioCacheDownload(params)
+    queueAudioCacheDownload(params)
   })
   mainHandle<{ id: string, quality?: LX.Quality }>(WIN_MAIN_RENDERER_EVENT_NAME.invalidate_audio_cache, async({ params }) => {
     await invalidateAudioCache(params)

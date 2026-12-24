@@ -33,7 +33,7 @@ const options = {
   draft: false,
   prerelease: false,
   repo: 'lx-netease-music-desktop',
-  owner: 'souvenp',
+  owner: 'Strangers1',
   endpoint: 'https://api.github.com', // for GitHub enterprise, use http(s)://hostname/api/v3
   auth: {
     token,

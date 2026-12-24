@@ -2,6 +2,7 @@ import { markRawList } from '@common/utils/vueTools'
 import music from '@renderer/utils/musicSdk'
 import { sortInsert, similar } from '@common/utils/common'
 import { createTtlCache, createCancelError, isCancelError, raceWithAbort } from '@renderer/utils/requestCache'
+import { registerMemoryCache } from '@renderer/utils/memoryCacheRegistry'
 
 import type { ListInfoItem } from './state'
 import { sources, maxPages, listInfos } from './state'
@@ -20,6 +21,14 @@ const cancelActiveSearch = () => {
   activeSearchController?.abort()
   activeSearchController = null
 }
+
+registerMemoryCache('search-songlist', {
+  clear: () => {
+    cancelActiveSearch()
+    searchCache.clear()
+  },
+  getSize: () => searchCache.size,
+})
 
 const searchSource = async(source: LX.OnlineSource, text: string, page: number, limit: number, signal: AbortSignal): Promise<SearchResult> => {
   const cacheKey = `${source}__${page}__${limit}__${text}`

@@ -1,15 +1,15 @@
-<p align="center"><a href="https://github.com/souvenp/lx-netease-music-desktop"><img width="200" src="./doc/images/icon.png" alt="LX-N logo"></a></p>
+<p align="center"><a href="https://github.com/Strangers1/lx-netease-music-desktop"><img width="200" src="./doc/images/icon.png" alt="LX-N logo"></a></p>
 
 <h1 align="center">LX-N 桌面版</h1>
 
 <p align="center">
-  <a href="https://github.com/souvenp/lx-netease-music-desktop/releases"><img src="https://img.shields.io/github/release/souvenp/lx-netease-music-desktop" alt="Release version"></a>
-  <a href="https://github.com/souvenp/lx-netease-music-desktop/actions/workflows/release.yml"><img src="https://github.com/souvenp/lx-netease-music-desktop/workflows/Build/badge.svg" alt="Build status"></a>
-  <a href="https://github.com/souvenp/lx-netease-music-desktop/actions/workflows/beta-pack.yml"><img src="https://github.com/souvenp/lx-netease-music-desktop/workflows/Build%20Beta/badge.svg" alt="Build status"></a>
-  <a href="https://electronjs.org/releases/stable"><img src="https://img.shields.io/github/package-json/dependency-version/souvenp/lx-netease-music-desktop/master/electron/master" alt="Electron version"></a>
-  <!-- <a href="https://github.com/souvenp/lx-netease-music-desktop/releases"><img src="https://img.shields.io/github/downloads/souvenp/lx-netease-music-desktop/latest/total" alt="Downloads"></a> -->
-  <a href="https://github.com/souvenp/lx-netease-music-desktop/tree/master"><img src="https://img.shields.io/github/package-json/v/souvenp/lx-netease-music-desktop/master" alt="Branch version"></a>
-  <!-- <a href="https://github.com/souvenp/lx-netease-music-desktop/blob/master/LICENSE"><img src="https://img.shields.io/github/license/souvenp/lx-netease-music-desktop" alt="License"></a> -->
+  <a href="https://github.com/Strangers1/lx-netease-music-desktop/releases"><img src="https://img.shields.io/github/release/Strangers1/lx-netease-music-desktop" alt="Release version"></a>
+  <a href="https://github.com/Strangers1/lx-netease-music-desktop/actions/workflows/release.yml"><img src="https://github.com/Strangers1/lx-netease-music-desktop/workflows/Build/badge.svg" alt="Build status"></a>
+  <a href="https://github.com/Strangers1/lx-netease-music-desktop/actions/workflows/beta-pack.yml"><img src="https://github.com/Strangers1/lx-netease-music-desktop/workflows/Build%20Beta/badge.svg" alt="Build status"></a>
+  <a href="https://electronjs.org/releases/stable"><img src="https://img.shields.io/github/package-json/dependency-version/Strangers1/lx-netease-music-desktop/master/electron/master" alt="Electron version"></a>
+  <!-- <a href="https://github.com/Strangers1/lx-netease-music-desktop/releases"><img src="https://img.shields.io/github/downloads/Strangers1/lx-netease-music-desktop/latest/total" alt="Downloads"></a> -->
+  <a href="https://github.com/Strangers1/lx-netease-music-desktop/tree/master"><img src="https://img.shields.io/github/package-json/v/Strangers1/lx-netease-music-desktop/master" alt="Branch version"></a>
+  <!-- <a href="https://github.com/Strangers1/lx-netease-music-desktop/blob/master/LICENSE"><img src="https://img.shields.io/github/license/Strangers1/lx-netease-music-desktop" alt="License"></a> -->
 </p>
 
 <!-- [![GitHub release][1]][2]
@@ -163,7 +163,7 @@
 
 ## 项目协议
 
-本项目基于 [Apache License 2.0](https://github.com/souvenp/lx-netease-music-desktop/blob/master/LICENSE) 许可证发行，以下协议是对于 Apache License 2.0 的补充，如有冲突，以以下协议为准。
+本项目基于 [Apache License 2.0](https://github.com/Strangers1/lx-netease-music-desktop/blob/master/LICENSE) 许可证发行，以下协议是对于 Apache License 2.0 的补充，如有冲突，以以下协议为准。
 
 ---
 

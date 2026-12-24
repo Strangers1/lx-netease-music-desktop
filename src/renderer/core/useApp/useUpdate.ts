@@ -143,12 +143,20 @@ export default () => {
     })
   }
 
+  const normalizeReleaseNotes = (notes: unknown): string => {
+    if (typeof notes == 'string') return notes
+    if (Array.isArray(notes)) {
+      return notes.map((item: any) => item?.note ?? '').filter(Boolean).join('\n')
+    }
+    return ''
+  }
+
   const rUpdateAvailable = onUpdateAvailable(({ params: info }) => {
     // versionInfo.isDownloading = true
     // console.log(info)
     versionInfo.newVersion = {
       version: info.version,
-      desc: info.releaseNotes as string,
+      desc: normalizeReleaseNotes(info.releaseNotes),
     }
     versionInfo.isLatest = false
     if (appSetting['common.tryAutoUpdate']) {
@@ -161,23 +169,52 @@ export default () => {
   })
   const rUpdateNotAvailable = onUpdateNotAvailable(({ params: info }) => {
     clearUpdateTimeout()
-    // versionInfo.newVersion = {
-    //   version: info.version,
-    //   desc: info.releaseNotes as string,
-    // }
-    void handleGetVersionInfo().finally(() => {
+    const fallbackVersion = info?.version || versionInfo.version
+    const fallbackDesc = normalizeReleaseNotes(info?.releaseNotes)
+    versionInfo.newVersion = {
+      version: fallbackVersion,
+      desc: fallbackDesc,
+    }
+    versionInfo.isLatest = true
+    versionInfo.isUnknown = false
+    versionInfo.status = 'idle'
+    void handleGetVersionInfo().then((result) => {
+      if (!result || result.version == '0.0.0') {
+        versionInfo.newVersion = {
+          version: fallbackVersion,
+          desc: fallbackDesc,
+        }
+      }
+      versionInfo.isLatest = true
+      versionInfo.isUnknown = false
+      versionInfo.status = 'idle'
+      handleShowChangeLog()
+    }).catch(() => {
       versionInfo.isLatest = true
       versionInfo.isUnknown = false
       versionInfo.status = 'idle'
       handleShowChangeLog()
     })
   })
-  const rUpdateError = onUpdateError((params) => {
+  const rUpdateError = onUpdateError(({ params }) => {
     clearUpdateTimeout()
-    // versionInfo.status = 'error'
-    void nextTick(() => {
-      showUpdateModal('error')
-    })
+    const errorInfo = params || {}
+    // 下载失败或用户手动重新检查时展示错误提示；启动时静默检查因网络超时失败不弹窗打扰
+    if (errorInfo.isManual || versionInfo.status == 'downloading') {
+      void nextTick(() => {
+        showUpdateModal('error')
+      })
+      return
+    }
+    versionInfo.status = 'error'
+    versionInfo.isLatest = false
+    if (!versionInfo.newVersion) {
+      versionInfo.isUnknown = true
+      versionInfo.newVersion = {
+        version: '0.0.0',
+        desc: '',
+      }
+    }
   })
   const rUpdateProgress = onUpdateProgress(({ params: progress }) => {
     versionInfo.downloadProgress = progress

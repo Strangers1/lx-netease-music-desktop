@@ -26,8 +26,10 @@ const DOWNLOAD_TIMEOUT = 10 * 60_000
 
 const activeDownloadKeys = new Set<string>()
 const pendingDownloadKeys = new Set<string>()
+const activeDownloadControllers = new Map<string, AbortController>()
 const downloadQueue: Array<{ key: string, payload: { id: string, quality: LX.Quality, url: string, isNeteaseCookie?: boolean } }> = []
 let activeDownloadCount = 0
+let cacheGeneration = 0
 
 const handledSessions = new WeakSet<Electron.Session>()
 
@@ -90,26 +92,32 @@ const downloadAudioFile = async({ id, quality, url, isNeteaseCookie = false }: {
   if (!id || !quality || !url || url.startsWith('lx-audio://')) return
   const key = getCacheKey(id, quality)
   if (await isValidAudioFile(key)) return
+  const generation = cacheGeneration
 
   const cacheDir = getCacheDir()
   await mkdir(cacheDir, { recursive: true })
   const filePath = getAudioFilePath(key)
   const metaPath = getAudioMetaPath(key)
   const tmpPath = `${filePath}.${Date.now()}.${Math.random().toString(36).slice(2)}.tmp`
+  const controller = new AbortController()
+  const timeoutTimer = setTimeout(() => {
+    controller.abort()
+  }, DOWNLOAD_TIMEOUT)
+  activeDownloadControllers.set(key, controller)
 
   try {
     const ses = session.fromPartition('persist:win-main')
     const headers: Record<string, string> = {
-      'Accept': '*/*',
+      Accept: '*/*',
       ...(isNeteaseCookie ? NETEASE_MUSIC_REQUEST_HEADERS : {}),
     }
     const res = await ses.fetch(url, {
       method: 'GET',
       headers,
-      signal: AbortSignal.timeout(DOWNLOAD_TIMEOUT),
+      signal: controller.signal,
     })
     if (!res.ok || !res.body) throw new Error(`audio cache fetch failed: ${res.status}`)
-    const responseContentType = (res.headers.get('content-type') || '').toLowerCase()
+    const responseContentType = (res.headers.get('content-type') ?? '').toLowerCase()
     if (responseContentType.includes('text/html') || responseContentType.includes('application/json')) {
       throw new Error(`audio cache invalid content type: ${responseContentType}`)
     }
@@ -122,6 +130,10 @@ const downloadAudioFile = async({ id, quality, url, isNeteaseCookie = false }: {
     const info = await stat(tmpPath)
     if (!info.isFile() || info.size <= MIN_AUDIO_FILE_SIZE) {
       throw new Error(`audio cache empty file: ${info.size}`)
+    }
+    if (generation !== cacheGeneration) {
+      await unlink(tmpPath).catch(() => {})
+      return
     }
     try {
       await rename(tmpPath, filePath)
@@ -142,6 +154,9 @@ const downloadAudioFile = async({ id, quality, url, isNeteaseCookie = false }: {
   } catch (err) {
     await unlink(tmpPath).catch(() => {})
     console.debug('audio cache download failed:', id, quality, err)
+  } finally {
+    clearTimeout(timeoutTimer)
+    if (activeDownloadControllers.get(key) === controller) activeDownloadControllers.delete(key)
   }
 }
 
@@ -211,19 +226,34 @@ export const getAudioCacheSize = async(): Promise<number> => {
   return total
 }
 
-export const clearAudioCache = async() => {
+export const clearAudioCache = async(): Promise<number> => {
+  cacheGeneration++
+  // 取消排队与进行中的缓存下载，避免清理后马上又被重新写入
+  downloadQueue.length = 0
+  pendingDownloadKeys.clear()
+  for (const controller of activeDownloadControllers.values()) {
+    controller.abort()
+  }
+  activeDownloadControllers.clear()
+
   const dir = getCacheDir()
   let entries
   try {
     entries = await readdir(dir, { withFileTypes: true })
   } catch {
-    return
+    return 0
   }
+  let failed = 0
   await Promise.all(entries.map(async(entry) => {
     const filePath = path.join(dir, entry.name)
     if (entry.isDirectory()) return
-    await unlink(filePath).catch(() => {})
+    try {
+      await unlink(filePath)
+    } catch (err: any) {
+      if (err?.code != 'ENOENT') failed++
+    }
   }))
+  return failed
 }
 
 const parseRange = (rangeHeader: string, size: number): { start: number, end: number } | null | 'invalid' => {

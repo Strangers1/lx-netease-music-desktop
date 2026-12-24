@@ -202,6 +202,7 @@ export default {
     const listRef = ref(null)
     const qualityRevision = ref(0)
     const getQualityTag = (item) => {
+      // eslint-disable-next-line @typescript-eslint/no-unused-expressions
       qualityRevision.value
       return getRawQualityTag(item)
     }

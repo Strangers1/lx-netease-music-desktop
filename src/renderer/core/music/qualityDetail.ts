@@ -8,15 +8,34 @@ import {
 import { qualityList } from '@renderer/store'
 import musicSdk from '@renderer/utils/musicSdk'
 import { getMusicQualityCache, saveMusicQualityCache } from '@renderer/utils/ipc'
+import { registerMemoryCache } from '@renderer/utils/memoryCacheRegistry'
 
 const qualityDetailFetched = new Set<string>()
 const qualityDetailFetching = new Map<string, Promise<boolean>>()
 const qualityDetailFailedAt = new Map<string, number>()
 const FAILED_COOLDOWN = 60_000
+let qualityCacheVersion = 0
 
 const persistentQualityCache = new Map<string, LX.Music.MusicQualityType[]>()
 const persistentQualityLoaded = new Set<string>()
 const persistentLoading = new Map<string, Promise<void>>()
+
+export const clearMusicQualityMemoryCache = () => {
+  qualityCacheVersion++
+  qualityDetailFetched.clear()
+  qualityDetailFetching.clear()
+  qualityDetailFailedAt.clear()
+  persistentQualityCache.clear()
+  persistentQualityLoaded.clear()
+  persistentLoading.clear()
+  prefetchQueue = []
+  prefetchQueuedIds.clear()
+  prefetchScheduled = false
+}
+
+registerMemoryCache('music-quality-detail', {
+  clear: clearMusicQualityMemoryCache,
+})
 
 const loadPersistentQualityCache = async(ids: string[]) => {
   const missingIds = Array.from(new Set(ids.filter(id => id && !persistentQualityLoaded.has(id))))
@@ -37,7 +56,9 @@ const loadPersistentQualityCache = async(ids: string[]) => {
       persistentLoading.set(id, task)
       return task
     }))
-  await Promise.all(missingIds.map(id => persistentLoading.get(id)).filter(Boolean))
+  await Promise.all(missingIds
+    // eslint-disable-next-line @typescript-eslint/promise-function-async
+    .map(id => persistentLoading.get(id)).filter(Boolean))
 }
 
 const fetchQualityTypes = async(musicInfo: LX.Music.MusicInfoOnline): Promise<LX.Music.MusicQualityType[]> => {
@@ -72,9 +93,12 @@ export const ensureMusicQualityDetail = async(
 
   let task = qualityDetailFetching.get(key)
   if (!task) {
+    const requestVersion = qualityCacheVersion
     task = Promise.resolve()
+      // eslint-disable-next-line @typescript-eslint/promise-function-async
       .then(() => fetchQualityTypes(musicInfo))
       .then(async(types) => {
+        if (requestVersion !== qualityCacheVersion) return false
         if (!types.length) {
           qualityDetailFetched.add(key)
           return false
@@ -87,12 +111,12 @@ export const ensureMusicQualityDetail = async(
         return mergeQualityDetail(musicInfo, types)
       })
       .catch((err: any) => {
-        qualityDetailFailedAt.set(key, Date.now())
+        if (requestVersion === qualityCacheVersion) qualityDetailFailedAt.set(key, Date.now())
         console.debug(`${musicInfo.source} quality detail enrich failed:`, err)
         return false
       })
       .finally(() => {
-        qualityDetailFetching.delete(key)
+        if (qualityDetailFetching.get(key) === task) qualityDetailFetching.delete(key)
       })
     qualityDetailFetching.set(key, task)
   }

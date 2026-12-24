@@ -23,6 +23,7 @@ import { ensureMusicQualityDetail } from './qualityDetail'
 import {
   getPlayableAudioCacheUrl,
 } from './audioCache'
+import { registerMemoryCache } from '@renderer/utils/memoryCacheRegistry'
 
 const NETEASE_COOKIE_URL_TTL = 10 * 60_000
 const neteaseCookieMusicUrls = new Set<string>()
@@ -42,6 +43,7 @@ const throwIfAborted = (signal?: AbortSignal) => {
   if (signal?.aborted) throw createAbortError()
 }
 
+// eslint-disable-next-line @typescript-eslint/promise-function-async
 const awaitWithAbort = <T>(promise: Promise<T>, signal?: AbortSignal, onAbort?: () => void): Promise<T> => {
   if (!signal) return promise
   if (signal.aborted) {
@@ -80,6 +82,15 @@ const markNeteaseCookieMusicUrl = (url: string) => {
     neteaseCookieMusicUrls.delete(url)
   }, 15 * 60_000)
 }
+
+export const clearNeteaseCookieUrlCache = () => {
+  neteaseCookieUrlCache.clear()
+}
+
+registerMemoryCache('netease-cookie-url', {
+  clear: clearNeteaseCookieUrlCache,
+  getSize: () => neteaseCookieUrlCache.size,
+})
 
 export const invalidateNeteaseCookieMusicUrl = (id: string) => {
   if (!id) return

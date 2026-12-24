@@ -12,6 +12,8 @@ import {
   sendEvent,
   clearCache,
   getCacheSize,
+  clearWebCache,
+  getWebCacheSize,
   toggleDevTools,
   setWindowBounds,
   setIgnoreMouseEvents,
@@ -22,6 +24,7 @@ import {
   showDialog,
   showSaveDialog,
 } from '@main/modules/winMain'
+import { clearAudioCache, getAudioCacheSize } from '../audioCache'
 import { quitApp } from '@main/app'
 import { getAllThemes, removeTheme, saveTheme, setPowerSaveBlocker } from '@main/utils'
 import { openDirInExplorer } from '@common/utils/electron'
@@ -93,6 +96,22 @@ export default () => {
 
   mainHandle<number>(WIN_MAIN_RENDERER_EVENT_NAME.get_cache_size, async() => {
     return getCacheSize()
+  })
+
+  mainHandle(WIN_MAIN_RENDERER_EVENT_NAME.clear_web_cache, async() => {
+    await clearWebCache()
+  })
+
+  mainHandle<number>(WIN_MAIN_RENDERER_EVENT_NAME.get_web_cache_size, async() => {
+    return getWebCacheSize()
+  })
+
+  mainHandle<number>(WIN_MAIN_RENDERER_EVENT_NAME.clear_audio_cache, async() => {
+    return clearAudioCache()
+  })
+
+  mainHandle<number>(WIN_MAIN_RENDERER_EVENT_NAME.get_audio_cache_size, async() => {
+    return getAudioCacheSize()
   })
 
   mainOn(WIN_MAIN_RENDERER_EVENT_NAME.open_dev_tools, () => {

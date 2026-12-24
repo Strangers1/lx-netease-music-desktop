@@ -55,6 +55,7 @@ export const isCancelError = (err: any): boolean => {
   return err?.message == 'cancelRequest' || err?.name == 'AbortError'
 }
 
+// eslint-disable-next-line @typescript-eslint/promise-function-async
 export const raceWithAbort = <T>(promise: Promise<T>, signal?: AbortSignal, onAbort?: () => void): Promise<T> => {
   if (!signal) return promise
   if (signal.aborted) {

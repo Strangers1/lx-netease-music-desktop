@@ -224,6 +224,10 @@ export default {
     }
 
     const scrollTo = (scrollTop, animate = false, onScrollEnd) => {
+      const getScrollContainer = () => {
+        return isUnmounted ? null : dom_scrollContainer.value
+      }
+      if (!getScrollContainer()) return
       if (onScrollEnd) {
         void new Promise(resolve => {
           if (cancelScroll) {
@@ -232,24 +236,30 @@ export default {
             resolve()
           }
         }).then(() => {
+          const container = getScrollContainer()
+          if (!container) {
+            onScrollEnd('canceled')
+            return
+          }
           if (animate) {
             isAutoScrolling = true
             scrollToValue = scrollTop
-            cancelScroll = handleScroll(dom_scrollContainer.value, scrollTop, 300, () => {
+            cancelScroll = handleScroll(container, scrollTop, 300, () => {
               cancelScroll = null
               isAutoScrolling = false
-              onScrollEnd(true)
+              if (!isUnmounted) onScrollEnd(true)
             }, () => {
               cancelScroll = null
               isAutoScrolling = false
-              onScrollEnd('canceled')
+              if (!isUnmounted) onScrollEnd('canceled')
             })
           } else {
-            dom_scrollContainer.value.scrollTop = scrollTop
+            container.scrollTop = scrollTop
           }
         })
       } else {
-        dom_scrollContainer.value.scrollTo({
+        const container = getScrollContainer()
+        container?.scrollTo({
           top: scrollTop,
           behavior: animate ? 'smooth' : 'instant',
         })
